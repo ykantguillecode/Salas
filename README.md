@@ -2,6 +2,12 @@
 
 # Salas
 
+> **Free, open source DNA cloning and sequence analysis: plasmid maps, restriction digests, PCR primers and alignments.**
+
+**[⬇ Download the latest release](https://github.com/ykantguillecode/Salas/releases/latest)** · Beta. Linux, Windows and macOS.
+
+<p align="center"><img src="docs/screenshot.png" alt="Salas circular plasmid map with restriction sites" width="800"></p>
+
 A desktop application for analysing and cloning DNA, RNA and protein sequences, written in Rust with [egui](https://github.com/emilk/egui). The interface is available in English and Spanish. Its workflow follows SnapGene's (map, sequence, enzymes, features, primers and history), with partial parity described below.
 
 **Version 1.0.0-beta.3.** This is a beta: the features work and are tested, but some models are deliberately reduced. Those shortcuts are declared in the code (`shortcut:` comments) and in the in-app help.
