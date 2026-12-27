@@ -3445,7 +3445,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salas"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "eframe",
  "image",
@@ -3454,7 +3454,7 @@ dependencies = [
 
 [[package]]
 name = "salas-core"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "flate2",
  "openreadout-ce",
@@ -3466,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "salas-i18n"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "dirs",
  "serde",
@@ -3474,7 +3474,7 @@ dependencies = [
 
 [[package]]
 name = "salas-session"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "salas-core",
  "salas-i18n",
@@ -3485,7 +3485,7 @@ dependencies = [
 
 [[package]]
 name = "salas-ui"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "dark-light",
  "dirs",

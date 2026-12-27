@@ -4,7 +4,7 @@ resolver = "3"
 
 [workspace.package]
 # release.yml (~l.77) lee con regex la primera linea `version = ` de este fichero: no reordenar.
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 edition = "2024"
 description = "Sequence analysis and molecular cloning: maps, enzymes, primers, PCR, assemblies, folding and alignments"
 license = "GPL-3.0-or-later"

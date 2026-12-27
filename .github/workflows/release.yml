@@ -6,6 +6,7 @@ on:
     # Ensayo sin publicar al tocar el empaquetado.
     branches: [dev]
     paths: ['packaging/**', '.github/workflows/release.yml']
+  workflow_dispatch: # builds every package without publishing
 
 jobs:
   linux:
@@ -96,4 +97,4 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Salas ${GITHUB_REF_NAME#v}" --generate-notes --prerelease --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Salas ${GITHUB_REF_NAME#v}" --generate-notes --latest --verify-tag
