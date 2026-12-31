@@ -19,26 +19,54 @@ impl Salas {
             return;
         }
 
-        match formats::read_imported_path(&path) {
+        if self.import_file(&path) {
+            remember(&mut self.recent_files, &path, RECENT_FILES);
+        }
+    }
+
+    /// Importa una descarga por un temporal, sin dejarlo en recientes ni como origen.
+    pub(super) fn open_downloaded(&mut self, downloaded: crate::ui::search_dialog::Downloaded) {
+        // El nombre viene del servidor: nada que pueda salir del directorio temporal.
+        let name: String = downloaded
+            .suggested_name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
+            .collect();
+        let path = std::env::temp_dir().join(format!("salas-{}-{name}", std::process::id()));
+        if let Err(error) = std::fs::write(&path, downloaded.text) {
+            self.error = Some(format!("{}: {error}", path.display()));
+            return;
+        }
+        let first = self.tabs.len();
+        self.import_file(&path);
+        for tab in &mut self.tabs[first..] {
+            if let Tab::Sequence(document) = tab {
+                document.storage.source = None;
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Abre en pestañas las secuencias de `path`; `false` si no se abrió ninguna.
+    fn import_file(&mut self, path: &Path) -> bool {
+        match formats::read_imported_path(path) {
             Ok(imported) => {
                 if imported.is_empty() {
                     self.error = Some(trf!(
                         "{}: the file contains no sequences.",
                         "{}: el archivo no contiene secuencias.",
-                        home::file_name(&path),
+                        home::file_name(path),
                     ));
-                    return;
+                    return false;
                 }
 
                 self.error = None;
                 self.notice = None;
 
-                remember(&mut self.recent_files, &path, RECENT_FILES);
-
                 let mut import_warnings = Vec::new();
                 for imported in imported {
                     import_warnings.extend(imported.sequence.warnings.iter().cloned());
-                    let document = Document::from_import(imported, path.clone());
+                    let document = Document::from_import(imported, path.to_owned());
 
                     self.tabs.push(Tab::sequence(document));
                 }
@@ -54,10 +82,12 @@ impl Salas {
                         import_warnings.len()
                     ));
                 }
+                true
             }
 
             Err(error) => {
-                self.error = Some(format!("{}: {error}", home::file_name(&path),));
+                self.error = Some(format!("{}: {error}", home::file_name(path),));
+                false
             }
         }
     }
@@ -410,6 +440,12 @@ impl Salas {
                     documents.into_iter().map(Document::from_stored),
                     active_document,
                 );
+                // «Guardar sesión» escribe donde se abrió, aunque el fichero se haya movido.
+                for tab in &mut self.tabs {
+                    if let Tab::Sequence(document) = tab {
+                        document.storage.save_path = Some(path.clone());
+                    }
+                }
 
                 let dropped_lanes = self.prune_gel_lanes();
                 self.notice = Some(

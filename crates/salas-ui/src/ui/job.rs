@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use crate::analysis::alignment::{self, Alignment, AlignmentConfig};
 use crate::analysis::fold::{self, FoldError, Folded};
 use crate::analysis::msa::{self, MsaInput, MsaResult};
+use crate::analysis::phylo::bootstrap::{self, Method};
+use crate::analysis::phylo::tree::Tree;
 use crate::analysis::sequencing::reference::{self, ReadAlignment};
 use crate::analysis::sequencing::report::SequencingReadView;
 use crate::analysis::sequencing::{
@@ -54,6 +56,16 @@ pub(crate) struct MsaJob {
     pub config: AlignmentConfig,
     /// None = alineador integrado.
     pub engine: Option<&'static crate::analysis::external_align::Aligner>,
+}
+
+pub(crate) struct PhyloJob {
+    pub rows: Vec<msa::MsaRow>,
+    pub kind: SeqKind,
+    pub method: Method,
+    /// 0 = sin bootstrap.
+    pub replicates: usize,
+    pub seed: u64,
+    pub source: String,
 }
 
 pub(crate) struct CommonScanJob {
@@ -119,6 +131,7 @@ pub(crate) enum JobRequest {
     FeatureAlignments(FeatureAlignmentsJob),
     Sequencing(SequencingJob),
     Autosave(AutosaveJobData),
+    Phylo(PhyloJob),
 }
 
 impl JobRequest {
@@ -171,6 +184,14 @@ impl JobRequest {
                 )
             }
             Self::Autosave(_) => tr!("Autosaving session…", "Autoguardando sesión…").to_owned(),
+            Self::Phylo(job) => trn!(
+                job.replicates,
+                "Building tree ({} replicate)…",
+                "Building tree ({} replicates)…",
+                "Construyendo el árbol ({} réplica)…",
+                "Construyendo el árbol ({} réplicas)…",
+                job.replicates
+            ),
         }
     }
 }
@@ -222,6 +243,11 @@ pub(crate) enum JobResult {
     Sequencing {
         report: Box<Result<SequencingReport, String>>,
         reference: Option<(DocId, Sequence)>,
+    },
+    Phylo {
+        tree: Box<Result<Tree, String>>,
+        title: String,
+        provenance: String,
     },
     Autosave {
         success: bool,
@@ -336,6 +362,7 @@ fn run(request: JobRequest, cancel: &AtomicBool, progress: Arc<AtomicU32>) -> Jo
         JobRequest::FeatureAlignments(job) => run_feature_alignments(job, cancel, &progress),
         JobRequest::Sequencing(job) => run_sequencing(job, cancel, &progress),
         JobRequest::Autosave(job) => run_autosave(job, cancel, &progress),
+        JobRequest::Phylo(job) => run_phylo(job, cancel, &progress),
     };
 
     if cancel.load(Ordering::Relaxed) {
@@ -459,6 +486,63 @@ fn run_msa(job: MsaJob, cancel: &AtomicBool, progress: &Arc<AtomicU32>) -> JobRe
         }
         Some(Err(error)) => JobResult::Msa(Err(error.to_string())),
         None => JobResult::Cancelled,
+    }
+}
+
+fn run_phylo(job: PhyloJob, cancel: &AtomicBool, progress: &Arc<AtomicU32>) -> JobResult {
+    let method = match job.method {
+        Method::NeighborJoining(model) => format!("NJ, {model:?}"),
+        Method::Upgma(model) => format!("UPGMA, {model:?}"),
+        Method::ProteinNeighborJoining(model) => format!("NJ, {model:?}"),
+        Method::ProteinUpgma(model) => format!("UPGMA, {model:?}"),
+        Method::Parsimony => tr!("Parsimony", "Parsimonia").to_owned(),
+    };
+    let kind = if job.kind == SeqKind::Protein {
+        tr!("protein", "proteína")
+    } else {
+        tr!("nucleotide", "nucleótidos")
+    };
+    let provenance = trf!(
+        "{method} · {} bootstrap replicates · {} {kind} sequences from “{}”",
+        "{method} · {} réplicas de bootstrap · {} secuencias de {kind} de «{}»",
+        job.replicates,
+        job.rows.len(),
+        job.source
+    );
+
+    progress.store(5, Ordering::Relaxed);
+    let tree = bootstrap::build(&job.rows, job.method, cancel).and_then(|tree| {
+        let Some(mut tree) = tree else {
+            return Ok(None);
+        };
+        if job.replicates > 0 {
+            let replicates = bootstrap::bootstrap(
+                &job.rows,
+                job.method,
+                job.replicates,
+                job.seed,
+                cancel,
+                &mut |done| {
+                    progress.store((5 + 90 * done / job.replicates) as u32, Ordering::Relaxed);
+                },
+            )?;
+            bootstrap::annotate_support(&mut tree, &replicates);
+        }
+        Ok(Some(tree))
+    });
+    // Un bootstrap cancelado vuelve con las réplicas hechas: no se publica.
+    if cancel.load(Ordering::Relaxed) {
+        return JobResult::Cancelled;
+    }
+    let tree = match tree {
+        Ok(Some(tree)) => Ok(tree),
+        Ok(None) => return JobResult::Cancelled,
+        Err(error) => Err(error.to_string()),
+    };
+    JobResult::Phylo {
+        tree: Box::new(tree),
+        title: job.source,
+        provenance,
     }
 }
 
@@ -871,6 +955,45 @@ mod tests {
         let found = scan(true);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].ranges, vec![26..36, 0..10]);
+    }
+
+    #[test]
+    fn a_phylo_job_labels_itself_with_the_replicate_count() {
+        let request = JobRequest::Phylo(PhyloJob {
+            rows: Vec::new(),
+            kind: SeqKind::Dna,
+            method: Method::Parsimony,
+            replicates: 100,
+            seed: 1,
+            source: "x".to_owned(),
+        });
+        assert_eq!(request.label(), "Building tree (100 replicates)…");
+    }
+
+    #[test]
+    fn a_phylo_job_returns_a_tree_with_bootstrap_support() {
+        let rows = ["AAAAAAAAAA", "AAAAAAAAAC", "GGGGGGGGGG", "GGGGGGGGGT"]
+            .iter()
+            .enumerate()
+            .map(|(index, sequence)| msa::MsaRow {
+                name: format!("t{index}"),
+                sequence: (*sequence).to_owned(),
+            })
+            .collect();
+        let job = BackgroundJob::start(JobRequest::Phylo(PhyloJob {
+            rows,
+            kind: SeqKind::Dna,
+            method: Method::NeighborJoining(crate::analysis::phylo::distance::DnaModel::P),
+            replicates: 20,
+            seed: 1,
+            source: "x".to_owned(),
+        }));
+        let JobResult::Phylo { tree, .. } = wait_for_result(&job) else {
+            panic!("expected a tree");
+        };
+        let tree = tree.unwrap();
+        assert_eq!(tree.leaves().len(), 4);
+        assert!(tree.nodes.iter().any(|node| node.support == Some(100.0)));
     }
 
     #[test]

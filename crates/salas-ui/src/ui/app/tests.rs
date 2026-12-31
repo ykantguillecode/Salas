@@ -2388,3 +2388,96 @@ fn adding_the_active_document_to_a_collection_marks_the_session_dirty() {
     assert!(app.collection_names().is_empty());
     assert!(!app.tabs[0].is_dirty());
 }
+
+#[test]
+fn a_downloaded_sequence_opens_without_keeping_the_temporary_file() {
+    let mut app = Salas::blank();
+    app.open_downloaded(crate::ui::search_dialog::Downloaded {
+        suggested_name: "../X1.gb".to_owned(),
+        text: "LOCUS       X1   4 bp    DNA     linear\nORIGIN\n        1 acgt\n//\n".to_owned(),
+    });
+    let Some(Tab::Sequence(document)) = app.tabs.last() else {
+        panic!("no se abrió el documento: {:?}", app.error);
+    };
+    assert!(document.storage.source.is_none());
+    assert!(app.recent_files.is_empty());
+}
+
+#[test]
+fn opening_a_session_sets_the_save_path_of_every_document() {
+    let directory = temp_dir("open-save-path");
+    let original = directory.join("original.grsx");
+    let mut app = Salas::for_tests();
+    app.tabs.push(Tab::sequence(test_document("One")));
+    app.tabs.push(Tab::sequence(test_document("Two")));
+    app.write_session(original.clone()).expect("save");
+    let moved = directory.join("moved.grsx");
+    std::fs::rename(&original, &moved).unwrap();
+
+    let mut app = Salas::for_tests();
+    app.open_initial_path(moved.clone());
+
+    let documents = app.session_documents();
+    assert_eq!(documents.len(), 2);
+    assert!(
+        documents
+            .iter()
+            .all(|d| d.storage.save_path.as_deref() == Some(&*moved))
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn running_a_plugin_applies_the_result_through_history() {
+    use crate::services::plugins::tests::{fake, temp};
+    let root = temp("app");
+    // El plugin de ejemplo: invierte la secuencia.
+    fake(
+        &root,
+        "reverse",
+        r#"input=$(cat)
+residues=${input#*\"residues\":\"}
+residues=${residues%%\"*}
+printf '{"residues":"%s","name":"reversed"}\n' "$(printf %s "$residues" | rev)""#,
+    );
+    let mut settings = crate::ui::settings::Settings {
+        plugin_dirs: vec![root.clone()],
+        ..Default::default()
+    };
+    crate::ui::settings::set_current(settings.clone());
+    let mut app = app_with_dna("AACGT");
+    let before = active_sequence(&app).clone();
+    app.plugins_dialog.open();
+    let index = app
+        .plugins_dialog
+        .plugins
+        .iter()
+        .position(|p| p.exec.starts_with(&root))
+        .unwrap();
+
+    // Sin habilitar no se ejecuta nada.
+    app.run_plugin(index);
+    assert!(app.error.take().is_some() && !app.plugins_dialog.busy());
+
+    settings.enabled_plugins = vec![app.plugins_dialog.plugins[index].enabled_entry()];
+    crate::ui::settings::set_current(settings);
+    app.run_plugin(index);
+    app.plugins_dialog.open = false;
+    let ctx = egui::Context::default();
+    while app.plugins_dialog.busy() {
+        app.plugins_dialog(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(app.error, None);
+    assert_eq!(active_sequence(&app).residues, "TGCAA");
+    assert_eq!(active_sequence(&app).name, "reversed");
+
+    let Some(Tab::Sequence(document)) = app.tabs.get_mut(app.active) else {
+        panic!("falta el documento");
+    };
+    document.undo();
+    assert_eq!(active_sequence(&app), &before);
+    crate::ui::settings::set_current(Default::default());
+    let _ = std::fs::remove_dir_all(root);
+}

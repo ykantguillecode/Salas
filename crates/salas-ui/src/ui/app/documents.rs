@@ -1,4 +1,5 @@
 use super::*;
+use crate::analysis::structure3d;
 
 use crate::ui::layout;
 use crate::ui::overlay;
@@ -242,6 +243,128 @@ impl Salas {
                 self.error = Some(trf!(
                     "Could not open the alignment “{}”: {error}.",
                     "No se pudo abrir el alineamiento «{}»: {error}.",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    /// Pide un árbol Newick y lo abre en el visor de árboles.
+    pub(super) fn open_tree_file(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(tr!("Open tree file", "Abrir archivo de árbol"))
+            .add_filter(tr!("Trees", "Árboles"), formats::TREE_EXTENSIONS)
+            .pick_file()
+        else {
+            return;
+        };
+        self.open_tree_path(&path);
+    }
+
+    pub(super) fn open_tree_path(&mut self, path: &Path) {
+        let result = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                crate::analysis::phylo::newick::parse_newick(&text).map_err(|e| e.to_string())
+            });
+        match result {
+            Ok(tree) => {
+                let provenance = trf!("Opened from {}", "Abierto desde {}", path.display());
+                self.open_tab(
+                    Tab::Tree(Box::new(TreeState::new(
+                        tree,
+                        home::file_name(path),
+                        provenance,
+                    ))),
+                    Some(trf!(
+                        "Tree “{}” opened in a new tab.",
+                        "Árbol «{}» abierto en una pestaña nueva.",
+                        path.display()
+                    )),
+                );
+            }
+            Err(error) => {
+                self.notice = None;
+                self.error = Some(trf!(
+                    "Could not open the tree “{}”: {error}.",
+                    "No se pudo abrir el árbol «{}»: {error}.",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    /// Pide un PDB o mmCIF y lo abre en el visor 3D.
+    pub(super) fn open_structure_file(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(tr!("Open 3D structure", "Abrir estructura 3D"))
+            .add_filter(
+                tr!("Structures", "Estructuras"),
+                formats::STRUCTURE_EXTENSIONS,
+            )
+            .pick_file()
+        else {
+            return;
+        };
+        self.open_structure_path(&path);
+    }
+
+    /// Abre en el visor 3D un modelo descargado o predicho.
+    pub(super) fn open_prediction(&mut self, found: crate::services::alphafold::Found) {
+        match structure3d::parse(&found.text, &found.name) {
+            Ok(mut structure) => {
+                // El B-factor es el pLDDT aunque el PDB de ESMFold no lo diga.
+                structure.is_predicted = true;
+                let mut state = StructureState::new(structure, found.label());
+                state.attribution = found.attribution.map(str::to_owned);
+                let name = &found.name;
+                let notice = match found.plddt_mean {
+                    Some(plddt) => trf!(
+                        "Structure “{name}” opened in a new tab (mean pLDDT {:.1}).",
+                        "Estructura «{name}» abierta en una pestaña nueva (pLDDT medio {:.1}).",
+                        plddt
+                    ),
+                    None => trf!(
+                        "Structure “{name}” opened in a new tab.",
+                        "Estructura «{name}» abierta en una pestaña nueva."
+                    ),
+                };
+                self.error = None;
+                self.open_tab(Tab::Structure3D(Box::new(state)), Some(notice));
+            }
+            Err(error) => {
+                self.notice = None;
+                self.error = Some(trf!(
+                    "Could not open the structure “{}”: {error}.",
+                    "No se pudo abrir la estructura «{}»: {error}.",
+                    found.name
+                ));
+            }
+        }
+    }
+
+    pub(super) fn open_structure_path(&mut self, path: &Path) {
+        let label = home::file_name(path);
+        let result = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                structure3d::parse(&text, &name).map_err(|e| e.to_string())
+            });
+        match result {
+            Ok(structure) => self.open_tab(
+                Tab::Structure3D(Box::new(StructureState::new(structure, label))),
+                Some(trf!(
+                    "Structure “{}” opened in a new tab.",
+                    "Estructura «{}» abierta en una pestaña nueva.",
+                    path.display()
+                )),
+            ),
+            Err(error) => {
+                self.notice = None;
+                self.error = Some(trf!(
+                    "Could not open the structure “{}”: {error}.",
+                    "No se pudo abrir la estructura «{}»: {error}.",
                     path.display()
                 ));
             }
@@ -621,6 +744,44 @@ impl Salas {
         }
     }
 
+    pub(super) fn open_by_extension(&mut self, path: PathBuf) {
+        let extension = formats::lowercase_extension(&path);
+        match extension.as_str() {
+            e if e == session::SESSION_EXTENSION => self.open_session(path),
+            e if formats::openable_extensions().contains(&e) => self.open_sequence(path),
+            e if formats::STRUCTURE_EXTENSIONS.contains(&e) => self.open_structure_path(&path),
+            e if formats::TREE_EXTENSIONS.contains(&e) => self.open_tree_path(&path),
+            _ => {
+                self.error = Some(trf!(
+                    "Unsupported file type: {}.",
+                    "Tipo de archivo no compatible: {}.",
+                    home::file_name(&path)
+                ));
+            }
+        }
+    }
+
+    pub(super) fn send_to_severo(&mut self) {
+        let documents = self.session_documents();
+        let snapshots: Vec<session::StoredDocument> = documents
+            .iter()
+            .map(|document| session::StoredDocument::from_document(document))
+            .collect();
+        let ancestors = self.ancestor_closure_of(&documents);
+        let active = self.active_session_index();
+        match crate::services::severo::send(&snapshots, active, &ancestors) {
+            Ok(path) => {
+                self.error = None;
+                self.notice = Some(trf!(
+                    "Sent to Severo: {}.",
+                    "Enviado a Severo: {}.",
+                    path.display()
+                ));
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
     pub(super) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|input| input.raw.dropped_files.clone());
         let Some(file) = dropped.first() else {
@@ -651,18 +812,7 @@ impl Salas {
                 return;
             }
         }
-        let extension = formats::lowercase_extension(&path);
-        match extension.as_str() {
-            e if e == session::SESSION_EXTENSION => self.open_session(path),
-            e if formats::openable_extensions().contains(&e) => self.open_sequence(path),
-            _ => {
-                self.error = Some(trf!(
-                    "Unsupported file type: {}.",
-                    "Tipo de archivo no compatible: {}.",
-                    home::file_name(&path)
-                ));
-            }
-        }
+        self.open_by_extension(path);
         if dropped.len() > 1 {
             self.notice = Some(
                 tr!(

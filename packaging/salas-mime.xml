@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-salas-session">
+    <comment>Salas session</comment>
+    <comment xml:lang="es">Sesión de Salas</comment>
+    <glob pattern="*.grsx"/>
+  </mime-type>
+</mime-info>

@@ -30,9 +30,11 @@ openreadout-ce.workspace = true
 openreadout-core.workspace = true
 egui_dnd.workspace = true
 svg2pdf.workspace = true
+resvg.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dark-light.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 # Idioma por hilo y config en carpeta temporal para los tests (ver la feature en salas-i18n).

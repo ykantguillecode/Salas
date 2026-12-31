@@ -42,14 +42,12 @@ pub enum MsaTree {
 
 impl MsaTree {
     /// Leaves in left-to-right order.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn leaves(&self) -> Vec<usize> {
         let mut leaves = Vec::new();
         self.collect_leaves(&mut leaves);
         leaves
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn collect_leaves(&self, leaves: &mut Vec<usize>) {
         match self {
             Self::Leaf(index) => leaves.push(*index),
@@ -288,7 +286,7 @@ fn progressive_impl(
         Err(error) => return Some(Err(error)),
     };
 
-    let (consensus, conservation) = consensus_and_conservation(&profile);
+    let (consensus, conservation) = consensus_and_conservation(&profile.rows);
 
     let mut entries: Vec<(usize, String, Vec<u8>)> = profile
         .indices
@@ -359,7 +357,7 @@ pub fn from_aligned(rows: Vec<MsaRow>, kind: SeqKind) -> Result<MsaResult, MsaEr
         indices: (0..rows.len()).collect(),
         rows: cleaned.iter().map(|s| s.as_bytes().to_vec()).collect(),
     };
-    let (consensus, conservation) = consensus_and_conservation(&profile);
+    let (consensus, conservation) = consensus_and_conservation(&profile.rows);
     let rows = rows
         .into_iter()
         .zip(cleaned)
@@ -431,7 +429,15 @@ fn build_guide_tree(
         }
     }
 
-    let mut clusters: Vec<Cluster> = (0..sequences.len())
+    cluster_upgma(distances, cancel)
+}
+
+/// UPGMA sobre una matriz cuadrada y simétrica de distancias; la hoja `i` es la fila `i`.
+pub(crate) fn cluster_upgma(
+    mut distances: Vec<Vec<f32>>,
+    cancel: Option<&AtomicBool>,
+) -> Option<MsaTree> {
+    let mut clusters: Vec<Cluster> = (0..distances.len())
         .map(|index| Cluster {
             tree: MsaTree::Leaf(index),
             size: 1,
@@ -754,8 +760,14 @@ fn add_score(value: i32, penalty: i32) -> i32 {
     }
 }
 
-fn consensus_and_conservation(profile: &Profile) -> (String, Vec<f32>) {
-    let columns = profile.columns();
+/// Consenso mayoritario y fracción de apoyo de cada columna de unas filas alineadas.
+pub fn consensus_of(rows: &[MsaRow]) -> (String, Vec<f32>) {
+    let rows: Vec<&[u8]> = rows.iter().map(|row| row.sequence.as_bytes()).collect();
+    consensus_and_conservation(&rows)
+}
+
+fn consensus_and_conservation<R: AsRef<[u8]>>(rows: &[R]) -> (String, Vec<f32>) {
+    let columns = rows.first().map_or(0, |row| row.as_ref().len());
     let mut consensus = String::with_capacity(columns);
     let mut conservation = Vec::with_capacity(columns);
 
@@ -763,8 +775,8 @@ fn consensus_and_conservation(profile: &Profile) -> (String, Vec<f32>) {
         let mut counts = [0usize; 256];
         let mut non_gap = 0;
 
-        for row in &profile.rows {
-            let residue = row[column];
+        for row in rows {
+            let residue = row.as_ref()[column];
             if residue != b'-' {
                 counts[residue as usize] += 1;
                 non_gap += 1;
@@ -791,20 +803,22 @@ fn consensus_and_conservation(profile: &Profile) -> (String, Vec<f32>) {
     (consensus, conservation)
 }
 
+/// Identidad (%) de dos filas, sin contar las columnas con hueco en alguna.
+pub fn pairwise_identity(a: &[u8], b: &[u8]) -> Option<f32> {
+    let (mut compared, mut same) = (0u32, 0u32);
+    for (&x, &y) in a.iter().zip(b) {
+        if x != b'-' && y != b'-' {
+            compared += 1;
+            same += u32::from(x.eq_ignore_ascii_case(&y));
+        }
+    }
+    (compared > 0).then_some(100.0 * same as f32 / compared as f32)
+}
+
 /// Identidad (%) por pares entre las filas del alineamiento, con eliminación por pares:
 /// solo cuentan las columnas sin hueco en ninguna de las dos. `None` si no comparten ninguna.
 pub fn identity_matrix(rows: &[MsaRow]) -> Vec<Vec<Option<f32>>> {
     let rows: Vec<&[u8]> = rows.iter().map(|row| row.sequence.as_bytes()).collect();
-    let identity = |a: &[u8], b: &[u8]| {
-        let (mut compared, mut same) = (0u32, 0u32);
-        for (&x, &y) in a.iter().zip(b) {
-            if x != b'-' && y != b'-' {
-                compared += 1;
-                same += u32::from(x.eq_ignore_ascii_case(&y));
-            }
-        }
-        (compared > 0).then_some(100.0 * same as f32 / compared as f32)
-    };
     (0..rows.len())
         .map(|i| {
             (0..rows.len())
@@ -812,7 +826,7 @@ pub fn identity_matrix(rows: &[MsaRow]) -> Vec<Vec<Option<f32>>> {
                     if i == j {
                         Some(100.0)
                     } else {
-                        identity(rows[i], rows[j])
+                        pairwise_identity(rows[i], rows[j])
                     }
                 })
                 .collect()

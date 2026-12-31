@@ -346,6 +346,97 @@ impl Salas {
         }
     }
 
+    /// Desde una pestaña de MSA se usa su alineamiento; si no, hay que alinear antes.
+    pub(super) fn open_phylogeny(&mut self) {
+        let Some(Tab::MsaResults(state)) = self.tabs.get(self.active) else {
+            self.alignment_dialog.open();
+            self.alignment_dialog.mode = 1;
+            self.notice = Some(
+                tr!(
+                    "Align the sequences first, then choose “Phylogenetic tree…” in the alignment tab.",
+                    "Alinea primero las secuencias y después elige «Árbol filogenético…» en la pestaña del alineamiento."
+                )
+                .to_owned(),
+            );
+            return;
+        };
+        if let Some((rows, kind, source)) = state.alignment_for_tree() {
+            self.phylo_dialog.open_for(rows, kind, source);
+        }
+    }
+
+    pub(super) fn phylo_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(job) = self.phylo_dialog.show(ctx)
+            && !self.job_running_error()
+        {
+            self.start_job(JobRequest::Phylo(job));
+        }
+    }
+
+    pub(super) fn plugins_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(done) = self.plugins_dialog.poll(ctx) {
+            self.apply_plugin(done);
+        }
+        let has_document = matches!(self.tabs.get(self.active), Some(Tab::Sequence(_)));
+        if let Some(index) = self.plugins_dialog.show(ctx, has_document) {
+            self.run_plugin(index);
+        }
+    }
+
+    pub(super) fn run_plugin(&mut self, index: usize) {
+        let Some(Tab::Sequence(document)) = self.tabs.get(self.active) else {
+            return;
+        };
+        let sequence = &document.data.sequence;
+        let request = crate::services::plugins::Request {
+            name: sequence.name.clone(),
+            kind: sequence.kind,
+            topology: sequence.topology,
+            residues: sequence.residues.clone(),
+            selection: document
+                .view
+                .selection(sequence.len())
+                .map(|span| (span.start, span.len)),
+        };
+        if let Err(error) =
+            self.plugins_dialog
+                .start(index, request, document.id, document.history.version)
+        {
+            self.error = Some(error);
+        }
+    }
+
+    fn apply_plugin(&mut self, done: crate::ui::plugins_dialog::Finished) {
+        let label = done.label;
+        let response = match done.result {
+            Ok(response) => response,
+            Err(error) => {
+                self.error = Some(format!("{label}: {error}"));
+                return;
+            }
+        };
+        let document = self.tabs.iter_mut().find_map(|tab| match tab {
+            Tab::Sequence(document) if document.id == done.doc => Some(document),
+            _ => None,
+        });
+        let Some(document) = document.filter(|d| d.history.version == done.revision) else {
+            self.error = Some(trf!(
+                "{label}: the document changed or was closed, so the result was discarded.",
+                "{label}: el documento cambió o se cerró; se ha descartado el resultado."
+            ));
+            return;
+        };
+        let changed = document.apply_plugin_result(&response.residues, response.name.as_deref());
+        let notice = response.notice.unwrap_or_else(|| {
+            if changed {
+                tr!("Done.", "Hecho.").to_owned()
+            } else {
+                tr!("No changes.", "Sin cambios.").to_owned()
+            }
+        });
+        self.notice = Some(format!("{label}: {notice}"));
+    }
+
     pub(super) fn anneal_dialog(&mut self, ctx: &egui::Context) {
         if !self.anneal_dialog.open {
             return;
@@ -929,6 +1020,29 @@ impl Salas {
                     ),
                 );
             }
+            JobResult::Phylo {
+                tree,
+                title,
+                provenance,
+            } => match *tree {
+                Ok(tree) => self.open_tab(
+                    Tab::Tree(Box::new(TreeState::new(tree, title, provenance))),
+                    Some(
+                        tr!(
+                            "Tree built. It opened in a new tab.",
+                            "Árbol construido. Se abrió en una pestaña nueva."
+                        )
+                        .to_owned(),
+                    ),
+                ),
+                Err(error) => {
+                    self.notice = None;
+                    self.error = Some(trf!(
+                        "Could not build the tree: {error}",
+                        "No se pudo construir el árbol: {error}"
+                    ));
+                }
+            },
             JobResult::Msa(Err(error)) => {
                 self.notice = None;
                 self.error = Some(trf!(

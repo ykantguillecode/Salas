@@ -23,6 +23,12 @@ rm -rf "$STAGE"
 install -Dm755 "$BIN" "$STAGE/usr/bin/salas"
 strip --strip-unneeded "$STAGE/usr/bin/salas"
 install -Dm644 packaging/salas.desktop "$STAGE/usr/share/applications/salas.desktop"
+install -Dm644 packaging/salas.thumbnailer "$STAGE/usr/share/thumbnailers/salas.thumbnailer"
+install -Dm644 packaging/salas-mime.xml "$STAGE/usr/share/mime/packages/salas-mime.xml"
+install -Dm644 packaging/salas-krunner.desktop "$STAGE/usr/share/krunner/dbusplugins/salas.desktop"
+install -Dm644 packaging/salas-search-provider.ini "$STAGE/usr/share/gnome-shell/search-providers/salas.ini"
+DBUS_SERVICE=io.github.ykantguillecode.Salas.SearchProvider.service
+install -Dm644 "packaging/$DBUS_SERVICE" "$STAGE/usr/share/dbus-1/services/$DBUS_SERVICE"
 install -Dm644 assets/logo/salas-256.png "$STAGE/usr/share/icons/hicolor/256x256/apps/salas.png"
 install -Dm644 assets/logo/salas.svg "$STAGE/usr/share/icons/hicolor/scalable/apps/salas.svg"
 DOC=$STAGE/usr/share/doc/$PKG
@@ -94,6 +100,15 @@ Description: sequence analysis and cloning
  folding, Sanger/FASTQ analysis, alignments and CRISPR guides. The interface is
  available in Spanish and English. Parity with SnapGene is partial.
 CTRL
+
+cat > "$STAGE/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+set -e
+if command -v update-mime-database >/dev/null; then
+    update-mime-database /usr/share/mime
+fi
+POSTINST
+chmod 755 "$STAGE/DEBIAN/postinst"
 
 find "$STAGE" -type d -exec chmod 755 {} +
 find "$STAGE/usr/share" -type f -exec chmod 644 {} +

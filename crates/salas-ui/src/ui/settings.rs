@@ -2,7 +2,7 @@
 
 use std::io::ErrorKind;
 use std::ops::RangeInclusive;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ use crate::analysis::tm::TmParams;
 use crate::config::config_path;
 use crate::i18n::{self, Lang};
 use crate::model::Topology;
+use crate::services::plugins::EnabledPlugin;
 use crate::ui::theme;
 
 const FILE_NAME: &str = "settings.json";
@@ -175,6 +176,12 @@ pub struct Settings {
     pub compact_rows: bool,
     /// Tooltips de los botones con icono.
     pub show_tooltips: bool,
+    /// Clave de NVIDIA NIM (`nvapi-…`). Secreto: no se muestra ni se escribe en mensajes.
+    pub nvidia_api_key: String,
+    /// Carpetas de plugins además de la de la configuración.
+    pub plugin_dirs: Vec<PathBuf>,
+    /// Plugins que el usuario habilitó uno a uno.
+    pub enabled_plugins: Vec<EnabledPlugin>,
 }
 
 pub const UI_SCALE: RangeInclusive<f32> = 0.8..=1.5;
@@ -205,6 +212,9 @@ impl Default for Settings {
             ui_scale: 1.0,
             compact_rows: false,
             show_tooltips: true,
+            nvidia_api_key: String::new(),
+            plugin_dirs: Vec::new(),
+            enabled_plugins: Vec::new(),
         }
     }
 }
@@ -214,6 +224,10 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         let default = Self::default();
 
+        self.nvidia_api_key = self.nvidia_api_key.trim().to_owned();
+        // Una ruta relativa dependería de desde dónde se arranque.
+        self.plugin_dirs.retain(|dir| dir.is_absolute());
+        self.enabled_plugins.retain(|p| p.exec.is_absolute());
         if !AUTOSAVE_MINUTES.contains(&self.autosave_minutes) {
             self.autosave_minutes = default.autosave_minutes;
         }
@@ -443,6 +457,16 @@ fn save_to(path: &Path, settings: &Settings) -> Result<(), String> {
             crate::export::write_atomically(path, text.as_bytes())
                 .map_err(|error| error.to_string())
         })
+        .and_then(|()| {
+            // Lleva la clave de NVIDIA: solo la lee su dueño.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })
         .map_err(|error| {
             trf!(
                 "Could not save settings to {}: {error}",
@@ -590,7 +614,6 @@ pub fn apply_theme(ctx: &egui::Context, choice: ThemeChoice) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn test_path(name: &str) -> PathBuf {
         config_path(&format!("settings-{name}.json")).expect("test config dir")
@@ -600,7 +623,7 @@ mod tests {
     fn default_settings_json_is_pinned() {
         assert_eq!(
             serde_json::to_string(&Settings::default()).unwrap(),
-            r#"{"language":"en","theme":"system","autosave_minutes":2,"recent_limit":10,"new_topology":"Linear","show_features":true,"show_enzymes":true,"show_orfs":true,"enzyme_filter":"unique6","orf_min_aa":100,"genetic_code":1,"primer_design":{"min_len":18,"max_len":26,"preferred_len":22,"min_tm":55.0,"max_tm":65.0,"preferred_tm":60.0,"max_tm_difference":2.0,"min_gc":30.0,"max_gc":70.0,"min_product":100,"max_product":1000,"flank":100,"max_results":20},"reaction":{"oligo_nm":50.0,"mono_mm":50.0,"mg_mm":1.5,"dntp_mm":0.6},"enzyme_sets":[],"codon_tables":[],"feature_kinds":[],"ladders":[],"enzyme_meta":[],"animations":true,"ui_scale":1.0,"compact_rows":false,"show_tooltips":true}"#
+            r#"{"language":"en","theme":"system","autosave_minutes":2,"recent_limit":10,"new_topology":"Linear","show_features":true,"show_enzymes":true,"show_orfs":true,"enzyme_filter":"unique6","orf_min_aa":100,"genetic_code":1,"primer_design":{"min_len":18,"max_len":26,"preferred_len":22,"min_tm":55.0,"max_tm":65.0,"preferred_tm":60.0,"max_tm_difference":2.0,"min_gc":30.0,"max_gc":70.0,"min_product":100,"max_product":1000,"flank":100,"max_results":20},"reaction":{"oligo_nm":50.0,"mono_mm":50.0,"mg_mm":1.5,"dntp_mm":0.6},"enzyme_sets":[],"codon_tables":[],"feature_kinds":[],"ladders":[],"enzyme_meta":[],"animations":true,"ui_scale":1.0,"compact_rows":false,"show_tooltips":true,"nvidia_api_key":"","plugin_dirs":[],"enabled_plugins":[]}"#
         );
         let names: Vec<String> = EnzymeFilter::MODES
             .iter()

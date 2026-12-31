@@ -357,6 +357,20 @@ impl History {
         true
     }
 
+    /// Añade a la edición recién registrada un cambio de nombre o descripción ya aplicado
+    /// a `data`, para que ambos se deshagan de una vez.
+    pub fn attach_title(&mut self, data: &DocumentData, title_before: (String, String)) {
+        let now = (
+            data.sequence.name.clone(),
+            data.sequence.description.clone(),
+        );
+        if title_before != now
+            && let Some(last) = self.undo.last_mut()
+        {
+            last.title = Some([title_before, now]);
+        }
+    }
+
     /// Registra un cambio de nombre o descripción ya aplicado a `data`.
     /// Las pulsaciones seguidas comparten un solo paso de deshacer.
     pub fn record_title_change(

@@ -78,6 +78,7 @@ impl Salas {
                 .iter()
                 .filter(|tab| matches!(tab, Tab::Sequence(_)))
                 .count(),
+            msa_tab: matches!(self.tabs.get(self.active), Some(Tab::MsaResults(_))),
             read_tabs: self
                 .tabs
                 .iter()
@@ -183,6 +184,14 @@ impl Salas {
                 Tab::ReadComparison(state) => {
                     6u8.hash(&mut hasher);
                     state.reference_name.hash(&mut hasher);
+                }
+                Tab::Structure3D(state) => {
+                    7u8.hash(&mut hasher);
+                    state.structure.name.hash(&mut hasher);
+                }
+                Tab::Tree(state) => {
+                    8u8.hash(&mut hasher);
+                    state.title.hash(&mut hasher);
                 }
             }
         }
@@ -627,8 +636,33 @@ impl eframe::App for Salas {
                 }
                 Some(Tab::MsaResults(_)) => {
                     let mut close_tab = false;
+                    let mut guide_tree = None;
                     if let Some(Tab::MsaResults(state)) = self.tabs.get_mut(index) {
                         close_tab = msa_results_page::show(ui, state);
+                        guide_tree = state.take_guide_tree();
+                    }
+
+                    if close_tab {
+                        self.close_tab(index);
+                    }
+                    if let Some(tree) = guide_tree {
+                        self.open_tab(Tab::Tree(Box::new(tree)), None);
+                    }
+                }
+                Some(Tab::Tree(_)) => {
+                    let mut close_tab = false;
+                    if let Some(Tab::Tree(state)) = self.tabs.get_mut(index) {
+                        close_tab = tree_view::show(ui, state);
+                    }
+
+                    if close_tab {
+                        self.close_tab(index);
+                    }
+                }
+                Some(Tab::Structure3D(_)) => {
+                    let mut close_tab = false;
+                    if let Some(Tab::Structure3D(state)) = self.tabs.get_mut(index) {
+                        close_tab = structure_viewer::show(ui, state);
                     }
 
                     if close_tab {
@@ -815,6 +849,33 @@ impl eframe::App for Salas {
                 self.open_alignment_file();
             }
 
+            HomeAction::Command(Command::OpenTreeFile) => {
+                self.open_tree_file();
+            }
+
+            HomeAction::Command(Command::OpenPhylogeny) => {
+                self.open_phylogeny();
+            }
+
+            HomeAction::Command(Command::OpenStructureFile) => {
+                self.open_structure_file();
+            }
+
+            HomeAction::Command(Command::PredictStructure) => {
+                if let Some(Tab::Sequence(document)) = self.tabs.get(self.active) {
+                    self.structure_dialog
+                        .open_for(&document.data.sequence.residues);
+                }
+            }
+
+            HomeAction::Command(Command::OpenPlugins) => {
+                self.plugins_dialog.open();
+            }
+
+            HomeAction::Command(Command::OpenSequenceSearch) => {
+                self.search_dialog.open();
+            }
+
             HomeAction::Command(Command::AnnealOligos) => {
                 self.anneal_dialog.open();
             }
@@ -866,6 +927,10 @@ impl eframe::App for Salas {
 
             HomeAction::Command(Command::SaveAll) => {
                 self.save_all();
+            }
+
+            HomeAction::Command(Command::SendToSevero) => {
+                self.send_to_severo();
             }
 
             HomeAction::Command(Command::Undo) => {
@@ -1201,6 +1266,17 @@ impl eframe::App for Salas {
         self.recombination_dialog(&ctx);
         self.alignment_dialog(&ctx);
         self.anneal_dialog(&ctx);
+        self.phylo_dialog(&ctx);
+        self.plugins_dialog(&ctx);
+        if let Some(downloaded) = self.search_dialog.show(&ctx) {
+            self.open_downloaded(downloaded);
+        }
+        if let Some(accession) = self.search_dialog.predict.take() {
+            self.structure_dialog.fetch_accession(&accession);
+        }
+        if let Some(found) = self.structure_dialog.show(&ctx) {
+            self.open_prediction(found);
+        }
         crate::ui::fusion_dialog::show(&ctx, &mut self.fusion_dialog);
         if let Some(features) = crate::ui::crispr_dialog::show(&ctx, &mut self.crispr_dialog)
             && let Some(Tab::Sequence(document)) = self.tabs.get_mut(self.active)

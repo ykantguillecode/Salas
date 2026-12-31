@@ -943,6 +943,46 @@ impl Document {
         true
     }
 
+    /// Aplica la salida de un plugin como una sola edición. Solo se sustituye el tramo que
+    /// cambia, para no perder las anotaciones de los extremos que siguen igual.
+    pub(crate) fn apply_plugin_result(&mut self, residues: &str, name: Option<&str>) -> bool {
+        let old = self.data.sequence.residues.as_bytes();
+        let new = residues.as_bytes();
+        let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let tail = old[start..]
+            .iter()
+            .rev()
+            .zip(new[start..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let end = old.len() - tail;
+        let title = (
+            self.data.sequence.name.clone(),
+            self.data.sequence.description.clone(),
+        );
+        let edited = self.history.apply(
+            &mut self.data.sequence,
+            start,
+            end,
+            &residues[start..new.len() - tail],
+        );
+        if let Some(name) = name {
+            name.clone_into(&mut self.data.sequence.name);
+        }
+        let renamed = self.data.sequence.name != title.0;
+        if edited {
+            // Mismo paso de deshacer que los residuos.
+            self.history.attach_title(&self.data, title);
+            self.view.clear_selection();
+            self.view.caret = None;
+            self.view.feature_ui.close_properties();
+            self.schedule_analysis();
+        } else {
+            self.history.record_title_change(&self.data, title);
+        }
+        edited || renamed
+    }
+
     /// Aplica cambios de codones sinónimos (la longitud no cambia). Un tramo contiguo pasa por
     /// `History::apply`; si están dispersos, `replace_all` con las anotaciones sin tocar.
     pub fn apply_codon_changes(

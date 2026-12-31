@@ -35,9 +35,17 @@ Desktop application to analyse and clone DNA, RNA and protein sequences.
 %install
 cp -a $WORK/AppDir/. %{buildroot}/
 
+%post
+update-mime-database /usr/share/mime >/dev/null 2>&1 || :
+
 %files
 /usr/bin/salas
 /usr/share/applications/salas.desktop
+/usr/share/thumbnailers/salas.thumbnailer
+/usr/share/mime/packages/salas-mime.xml
+/usr/share/krunner/dbusplugins/salas.desktop
+/usr/share/gnome-shell/search-providers/salas.ini
+/usr/share/dbus-1/services/io.github.ykantguillecode.Salas.SearchProvider.service
 /usr/share/icons/hicolor/256x256/apps/salas.png
 /usr/share/icons/hicolor/scalable/apps/salas.svg
 /usr/share/doc/salas

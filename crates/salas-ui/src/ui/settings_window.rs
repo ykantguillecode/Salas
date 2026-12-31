@@ -7,6 +7,7 @@ use eframe::egui::{self, ImageSource, RichText, Ui, emath::Numeric};
 use crate::analysis::genetic_code::CODES;
 use crate::i18n::Lang;
 use crate::model::Topology;
+use crate::services::plugins::{self, Plugin, PluginError};
 use crate::ui::icons;
 use crate::ui::layout::{self, SETTINGS_SIDEBAR_W, svg_action};
 use crate::ui::motion;
@@ -68,8 +69,8 @@ impl Section {
                 "Escala, movimiento y densidad de la interfaz."
             ),
             Self::Files => tr!(
-                "Recovery copies and recent lists.",
-                "Copias de recuperación y listas de recientes."
+                "Recovery copies, recent lists, the NVIDIA API key and plugins.",
+                "Copias de recuperación, listas de recientes, clave de NVIDIA y plugins."
             ),
             Self::Features => tr!(
                 "Your own feature types and their colours. A type that already exists changes its colour everywhere.",
@@ -126,6 +127,9 @@ impl Section {
                 tr!("autosave", "autoguardado"),
                 tr!("recovery", "recuperación"),
                 tr!("recent", "recientes"),
+                tr!("nvidia", "nvidia"),
+                tr!("api key", "clave"),
+                tr!("plugins", "plugins"),
             ],
             Self::NewSequences => vec![
                 tr!("topology", "topología"),
@@ -187,6 +191,9 @@ pub(crate) fn reset_section(settings: &mut Settings, section: Section) {
         Section::Files => {
             settings.autosave_minutes = d.autosave_minutes;
             settings.recent_limit = d.recent_limit;
+            settings.nvidia_api_key = d.nvidia_api_key;
+            settings.plugin_dirs = d.plugin_dirs;
+            settings.enabled_plugins = d.enabled_plugins;
         }
         Section::NewSequences => {
             settings.new_topology = d.new_topology;
@@ -216,7 +223,11 @@ pub(crate) struct SettingsDraft {
     pub confirm_reset: Option<Section>,
     /// Fallo al guardar; se muestra en el pie.
     pub error: Option<String>,
+    /// Plugins encontrados; se buscan al mostrar el panel, no en cada frame.
+    plugins: Option<Found>,
 }
+
+type Found = (Vec<Plugin>, Vec<(std::path::PathBuf, PluginError)>);
 
 impl SettingsDraft {
     pub(crate) fn new(settings: Settings) -> Self {
@@ -226,6 +237,7 @@ impl SettingsDraft {
             search: String::new(),
             confirm_reset: None,
             error: None,
+            plugins: None,
         }
     }
 }
@@ -483,15 +495,44 @@ fn section_page(ui: &mut Ui, draft: &mut SettingsDraft) {
                 |ui| appearance_preview(ui, settings),
             );
         }
-        Section::Files => card(
-            ui,
-            tr!("Recovery and recent files", "Recuperación y recientes"),
-            tr!(
-                "How often to save a copy and how many items to remember.",
-                "Cada cuánto guardar una copia y cuántos elementos recordar."
-            ),
-            |ui| layout::form_grid(ui, |ui| files(ui, settings)),
-        ),
+        Section::Files => {
+            card(
+                ui,
+                tr!("Recovery and recent files", "Recuperación y recientes"),
+                tr!(
+                    "How often to save a copy and how many items to remember.",
+                    "Cada cuánto guardar una copia y cuántos elementos recordar."
+                ),
+                |ui| layout::form_grid(ui, |ui| files(ui, settings)),
+            );
+            card(
+                ui,
+                "NVIDIA NIM",
+                tr!(
+                    "Only for predicting structures with ESMFold. The sequence you predict is sent to NVIDIA, a third party.",
+                    "Solo para predecir estructuras con ESMFold. La secuencia que predigas se envía a NVIDIA, un tercero."
+                ),
+                |ui| {
+                    let label = ui.label(tr!("API key", "Clave de API"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut settings.nvidia_api_key)
+                            .password(true)
+                            .hint_text("nvapi-…")
+                            .desired_width(260.0),
+                    )
+                    .labelled_by(label.id);
+                },
+            );
+            card(
+                ui,
+                "Plugins",
+                tr!(
+                    "External programs that transform a sequence.",
+                    "Programas externos que transforman una secuencia."
+                ),
+                |ui| plugin_list(ui, settings, &mut draft.plugins),
+            );
+        }
         Section::NewSequences => card(
             ui,
             tr!("Defaults", "Valores por defecto"),
@@ -623,6 +664,66 @@ fn card(ui: &mut Ui, title: &str, description: &str, body: impl FnOnce(&mut Ui))
             body(ui);
         });
     ui.add_space(spacing::SP_MD);
+}
+
+/// Panel de confianza: cada plugin se habilita a mano viendo la ruta exacta del ejecutable.
+fn plugin_list(ui: &mut Ui, settings: &mut Settings, found: &mut Option<Found>) {
+    let warning = palette(ui).warning;
+    ui.colored_label(
+        warning,
+        tr!(
+            "Plugins run as programs with your permissions. Only enable plugins you trust.",
+            "Los plugins se ejecutan como programas con tus permisos. Habilita solo los que te merezcan confianza."
+        ),
+    );
+
+    let dirs = plugins::search_dirs(&settings.plugin_dirs);
+    ui.label(tr!(
+        "Each plugin is a subfolder with a plugin.json inside one of these folders:",
+        "Cada plugin es una subcarpeta con un plugin.json dentro de una de estas carpetas:"
+    ));
+    for dir in &dirs {
+        ui.horizontal_wrapped(|ui| {
+            ui.monospace(dir.display().to_string());
+            if settings.plugin_dirs.contains(dir) && ui.button(tr!("Remove", "Quitar")).clicked() {
+                settings.plugin_dirs.retain(|d| d != dir);
+                *found = None;
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        if ui.button(tr!("Add folder…", "Añadir carpeta…")).clicked()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            && !settings.plugin_dirs.contains(&dir)
+        {
+            settings.plugin_dirs.push(dir);
+            *found = None;
+        }
+        if ui.button(tr!("Reload", "Recargar")).clicked() {
+            *found = None;
+        }
+    });
+
+    let (list, errors) = found
+        .get_or_insert_with(|| plugins::discover(&plugins::search_dirs(&settings.plugin_dirs)));
+    for plugin in list.iter() {
+        ui.separator();
+        let mut on = plugin.is_enabled(&settings.enabled_plugins);
+        if ui.checkbox(&mut on, plugin.label()).changed() {
+            settings.enabled_plugins.retain(|e| e.exec != plugin.exec);
+            if on {
+                settings.enabled_plugins.push(plugin.enabled_entry());
+            }
+        }
+        ui.monospace(plugin.exec.display().to_string());
+        ui.weak(&plugin.description);
+    }
+    for (folder, error) in errors.iter() {
+        ui.colored_label(
+            warning,
+            format!("{}: {}", folder.display(), error.message()),
+        );
+    }
 }
 
 fn appearance(ui: &mut Ui, settings: &mut Settings) {
