@@ -16,7 +16,7 @@ use crate::ui::overlay;
 use crate::ui::product_parts::{Candidate, FooterHeight, find, open_dialog, product_name};
 use crate::ui::seqview::DocId;
 use crate::ui::theme::{palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 use eframe::egui::{self, RichText};
 
 fn default_name() -> &'static str {
@@ -270,8 +270,6 @@ pub(crate) fn show(
     let max_height = footer.max_body(ctx);
     let width = overlay::dialog_width(ctx, 720.0);
 
-    let enter = window_frame::enter_is_free(ctx);
-
     let response = WindowFrame::show_modal(
         ctx,
         modal_id(),
@@ -501,7 +499,7 @@ pub(crate) fn show(
                 .inner;
             let cancel_clicked = secondary_clicked.first().copied().unwrap_or(false);
 
-            if (create_clicked || enter)
+            if create_clicked
                 && blocker.is_none()
                 && let Some((result, parts)) = &result
                 && let Some(product) = &result.product

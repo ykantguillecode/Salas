@@ -877,9 +877,14 @@ fn show_viewer_toolbar(
         ui.checkbox(&mut settings.wrap, tr!("Wrap", "Ajustar línea"));
 
         ui.separator();
-        ui.menu_button(tr!("Rows and columns", "Filas y columnas"), |ui| {
-            changed |= rows_and_columns_menu(ui, original, view, settings);
-        });
+        egui::containers::menu::MenuButton::new(tr!("Rows and columns", "Filas y columnas"))
+            .config(
+                egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+            )
+            .ui(ui, |ui| {
+                changed |= rows_and_columns_menu(ui, original, view, settings);
+            });
         // Siempre visible: si apareciera al arrastrar, las filas saltarían.
         let copy = egui::Button::new(tr!("Copy as FASTA", "Copiar como FASTA"));
         if ui.add_enabled(settings.selection.is_some(), copy).clicked()

@@ -10,7 +10,7 @@ use crate::ui::layout::{ActionKind, action_bar, action_button, section_header};
 use crate::ui::sequence_editor::{self, SequenceEditorState};
 use crate::ui::seqview::DocId;
 use crate::ui::theme::{palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 use eframe::egui::{self, RichText, Ui};
 use std::sync::atomic::AtomicBool;
 
@@ -56,8 +56,7 @@ pub fn show_dialog(
         return None;
     }
     let mut result = None;
-    let width = (ctx.content_rect().width() - 40.0).clamp(320.0, 420.0);
-    let enter = window_frame::enter_is_free(ctx);
+    let width = crate::ui::overlay::dialog_width(ctx, 420.0);
 
     let response = WindowFrame::show_modal(
         ctx,
@@ -96,9 +95,7 @@ pub fn show_dialog(
                 reason,
                 &[tr!("Cancel", "Cancelar")],
             );
-            if (clicked || (enter && chosen))
-                && let Some(reference) = state.reference
-            {
+            if clicked && let Some(reference) = state.reference {
                 result = Some(ReadCompareRequest {
                     reference,
                     reverse: state.reverse,

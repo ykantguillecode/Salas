@@ -187,7 +187,8 @@ pub fn dialog_action_bar(
         ui.spacing_mut().item_spacing.x = spacing::SP_SM;
 
         // En RTL el primer widget queda más a la derecha.
-        let primary = action_button(ui, primary, ActionKind::Primary, true).clicked();
+        let primary = action_button(ui, primary, ActionKind::Primary, true).clicked()
+            || crate::ui::window_frame::dialog_enter(ui);
 
         let destructive = destructive
             .is_some_and(|label| action_button(ui, label, ActionKind::Destructive, true).clicked());
@@ -225,7 +226,8 @@ pub fn action_bar(
             .map(|label| action_button(ui, label, ActionKind::Secondary, true).clicked())
             .collect();
 
-        (response.clicked(), secondary)
+        let enter = disabled_reason.is_none() && crate::ui::window_frame::dialog_enter(ui);
+        (response.clicked() || enter, secondary)
     })
     .inner
 }

@@ -290,7 +290,7 @@ pub(crate) fn show(
     }
 
     // Read before the fields: Enter that commits a value must not open the product.
-    let enter = window_frame::is_front_window(ui) && window_frame::enter_is_free(ui.ctx());
+    let enter = window_frame::dialog_enter(ui);
     // No large floor: the footer must stay visible in short windows.
     let body_height = (ui.available_height() - 56.0).max(40.0);
 

@@ -93,7 +93,7 @@ pub fn show(ctx: &egui::Context, state: &mut SpliceDialogState) -> Option<Vec<Fe
     if !state.open {
         return None;
     }
-    let width = (ctx.content_rect().width() - 40.0).clamp(380.0, 560.0);
+    let width = crate::ui::overlay::dialog_width(ctx, 560.0);
     let mut accepted = None;
     let response: DialogResponse<()> = WindowFrame::show_modal(
         ctx,

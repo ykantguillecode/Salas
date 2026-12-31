@@ -310,7 +310,7 @@ pub(crate) fn browser(ctx: &egui::Context, sequence: &Sequence, view: &mut SeqVi
         true,
         &mut open,
         |ui| {
-            let enter = window_frame::is_front_window(ui) && window_frame::enter_is_free(ui.ctx());
+            let enter = window_frame::dialog_enter(ui);
             let search_width = (ui.available_width() * 0.35).clamp(140.0, 280.0);
             let list_width = (ui.available_width() * 0.38).clamp(160.0, 300.0);
             ui.horizontal_wrapped(|ui| {

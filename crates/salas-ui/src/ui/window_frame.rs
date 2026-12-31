@@ -22,10 +22,21 @@ pub struct WindowFrame {
 
 /// Enter runs a dialog's primary action only when no control or popup would
 /// take it. Call it before drawing the dialog fields.
-pub fn enter_is_free(ctx: &egui::Context) -> bool {
+fn enter_is_free(ctx: &egui::Context) -> bool {
     ctx.memory(|memory| memory.focused().is_none())
         && !egui::Popup::is_any_open(ctx)
         && ctx.input(|input| input.key_pressed(egui::Key::Enter))
+}
+
+fn enter_id(layer: egui::LayerId) -> egui::Id {
+    layer.id.with("dialog_enter")
+}
+
+/// Enter should run this dialog's primary action. `show_modal` and
+/// `show_window` decide it before the fields are drawn.
+pub fn dialog_enter(ui: &egui::Ui) -> bool {
+    ui.data(|data| data.get_temp(enter_id(ui.layer_id())))
+        .unwrap_or(false)
 }
 
 fn front_id(layer: egui::LayerId) -> egui::Id {
@@ -34,7 +45,7 @@ fn front_id(layer: egui::LayerId) -> egui::Id {
 
 /// True when this floating window may take Enter and Escape. The views behind
 /// stay usable, so their keys must not reach it.
-pub fn is_front_window(ui: &egui::Ui) -> bool {
+fn is_front_window(ui: &egui::Ui) -> bool {
     ui.data(|data| data.get_temp(front_id(ui.layer_id())))
         .unwrap_or(false)
 }
@@ -189,12 +200,17 @@ impl WindowFrame {
     ) -> DialogResponse<T> {
         let mut close_requested = false;
         let mut inner = None;
+        let enter = enter_is_free(ctx);
+        let top = ctx.memory(|memory| memory.top_modal_layer());
 
         let modal = egui::Modal::new(id)
             .frame(Self::dialog_surface(ctx))
             .show(ctx, |ui| {
                 ui.set_width(width + DIALOG_BODY_PADDING * 2.0);
                 ui.set_max_width(width + DIALOG_BODY_PADDING * 2.0);
+                // `top` is last frame's: the key that opened the dialog is not for it.
+                let enter = enter && top == Some(ui.layer_id());
+                ui.data_mut(|data| data.insert_temp(enter_id(ui.layer_id()), enter));
                 close_requested = titlebar::dialog_header(ui, title);
 
                 inner = Some(Self::dialog_body(ui, width, add_contents));
@@ -251,6 +267,8 @@ impl WindowFrame {
             // Checked before the body: Escape in a field only leaves the field.
             let escape_free = track_keyboard(ui);
             let escape = is_front_window(ui) && escape_free && !egui::Popup::is_any_open(ui.ctx());
+            let enter = is_front_window(ui) && enter_is_free(ui.ctx());
+            ui.data_mut(|data| data.insert_temp(enter_id(ui.layer_id()), enter));
             inner = Some(Self::dialog_body(ui, width, add_contents));
             close_requested |=
                 escape && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));

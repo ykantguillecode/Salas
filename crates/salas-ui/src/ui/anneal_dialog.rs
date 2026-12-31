@@ -58,7 +58,7 @@ pub fn show(
         return None;
     }
     let mut result = None;
-    let width = (ctx.content_rect().width() - 40.0).clamp(360.0, 500.0);
+    let width = crate::ui::overlay::dialog_width(ctx, 500.0);
 
     let response: DialogResponse<()> = WindowFrame::show_modal(
         ctx,

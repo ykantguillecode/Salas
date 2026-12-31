@@ -1052,7 +1052,7 @@ pub fn show(ui: &mut Ui, state: &mut SequencingResultsState, can_compare: bool) 
                             ui.add_space(spacing::SP_MD);
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing.x = spacing::SP_SM;
-                                if primary_action(ui, tr!("Open consensus in a new tab", "Abrir consenso en una pestaña nueva")) {
+                                if primary_action(ui, open_consensus_label()) {
                                     open_request = Some(OpenSequenceRequest {
                                         name: paired_name.clone(),
                                         sequence: paired.sequence.clone(),
@@ -1069,23 +1069,17 @@ pub fn show(ui: &mut Ui, state: &mut SequencingResultsState, can_compare: bool) 
                         })
                         .response;
 
-                    let paired_sequence = paired.sequence.clone();
-                    let mut paired_request = None;
                     paired_response.container_context_menu(|ui| {
-                        ui.label(RichText::new(&paired_name).strong());
-                        ui.weak(trf!("{} bp", "{} pb", paired_sequence.len()));
-                        ui.separator();
-                        if ui.button(tr!("Open paired consensus in sequence viewer", "Abrir consenso pareado en el visor de secuencias")).clicked() {
-                            paired_request = Some(OpenSequenceRequest {
-                                name: paired_name.clone(),
-                                sequence: paired_sequence.clone(),
-                            });
-                            ui.close();
+                        let label = tr!(
+                            "Open paired consensus in a new tab",
+                            "Abrir consenso pareado en una pestaña nueva"
+                        );
+                        if let Some(request) =
+                            sequence_menu(ui, &paired_name, &paired.sequence, None, label)
+                        {
+                            open_request = Some(request);
                         }
                     });
-                    if let Some(request) = paired_request {
-                        open_request = Some(request);
-                    }
 
                     ui.add_space(spacing::SP_MD);
                 }
@@ -1163,49 +1157,13 @@ pub fn show(ui: &mut Ui, state: &mut SequencingResultsState, can_compare: bool) 
                 let read_name = editor.document.data.sequence.name.clone();
                 let read_sequence = editor.document.data.sequence.residues.clone();
                 let selection = editor.selection();
-                let selected_sequence = selection
-                    .and_then(|(lo, hi)| editor.document.data.sequence.residues.get(lo..=hi))
-                    .map(str::to_owned);
 
                 response.container_context_menu(|ui| {
-                    ui.label(RichText::new(&read_name).strong());
-                    ui.separator();
-
-                    if ui
-                        .button(tr!(
-                            "Open read in sequence viewer",
-                            "Abrir lectura en el visor de secuencias"
-                        ))
-                        .clicked()
+                    let label = tr!("Open read in a new tab", "Abrir lectura en una pestaña nueva");
+                    if let Some(request) =
+                        sequence_menu(ui, &read_name, &read_sequence, selection, label)
                     {
-                        open_request = Some(OpenSequenceRequest {
-                            name: read_name.clone(),
-                            sequence: read_sequence.clone(),
-                        });
-                        ui.close();
-                    }
-
-                    if let (Some((lo, hi)), Some(sequence)) = (selection, selected_sequence.as_deref())
-                        && ui
-                            .button(trf!(
-                                "Open selection {}–{} in sequence viewer",
-                                "Abrir selección {}–{} en el visor de secuencias",
-                                lo + 1,
-                                hi + 1
-                            ))
-                            .clicked()
-                    {
-                        open_request = Some(OpenSequenceRequest {
-                            name: trf!(
-                                "{} (selection {}–{})",
-                                "{} (selección {}–{})",
-                                read_name,
-                                lo + 1,
-                                hi + 1
-                            ),
-                            sequence: sequence.to_owned(),
-                        });
-                        ui.close();
+                        open_request = Some(request);
                     }
                 });
 
@@ -1589,9 +1547,78 @@ fn rolling_base_percentage(
 
 fn open_consensus_label() -> &'static str {
     tr!(
-        "Open consensus in sequence viewer",
-        "Abrir consenso en el visor de secuencias"
+        "Open consensus in a new tab",
+        "Abrir consenso en una pestaña nueva"
     )
+}
+
+/// Context menu shared by every result sequence; `selected` is inclusive.
+fn sequence_menu(
+    ui: &mut Ui,
+    name: &str,
+    sequence: &str,
+    selected: Option<(usize, usize)>,
+    open_label: &str,
+) -> Option<OpenSequenceRequest> {
+    let selected = selected.and_then(|(lo, hi)| Some((lo, hi, sequence.get(lo..=hi)?)));
+    let mut request = None;
+
+    ui.label(RichText::new(name).strong());
+    ui.weak(trf!("{} bp", "{} pb", sequence.len()));
+    ui.separator();
+
+    if ui
+        .button(tr!("Copy sequence", "Copiar secuencia"))
+        .clicked()
+    {
+        ui.ctx().copy_text(sequence.to_owned());
+        ui.close();
+    }
+    if let Some((lo, hi, part)) = selected
+        && ui
+            .button(trf!(
+                "Copy selection {}–{}",
+                "Copiar selección {}–{}",
+                lo + 1,
+                hi + 1
+            ))
+            .clicked()
+    {
+        ui.ctx().copy_text(part.to_owned());
+        ui.close();
+    }
+
+    ui.separator();
+    if ui.button(open_label).clicked() {
+        request = Some(OpenSequenceRequest {
+            name: name.to_owned(),
+            sequence: sequence.to_owned(),
+        });
+        ui.close();
+    }
+    if let Some((lo, hi, part)) = selected
+        && ui
+            .button(trf!(
+                "Open selection {}–{} in a new tab",
+                "Abrir selección {}–{} en una pestaña nueva",
+                lo + 1,
+                hi + 1
+            ))
+            .clicked()
+    {
+        request = Some(OpenSequenceRequest {
+            name: trf!(
+                "{name} (selection {}–{})",
+                "{name} (selección {}–{})",
+                lo + 1,
+                hi + 1
+            ),
+            sequence: part.to_owned(),
+        });
+        ui.close();
+    }
+
+    request
 }
 
 /// Read-only consensus text with click/drag selection and a context menu.
@@ -1743,61 +1770,7 @@ fn selectable_sequence_text(
     let mut request = None;
 
     response.context_menu(|ui| {
-        ui.label(RichText::new(full_name).strong());
-        ui.weak(trf!("{} bp", "{} pb", sequence.len()));
-        ui.separator();
-
-        if ui.button(open_consensus_label()).clicked() {
-            request = Some(OpenSequenceRequest {
-                name: full_name.to_owned(),
-                sequence: sequence.to_owned(),
-            });
-            ui.close();
-        }
-
-        if let Some((lo, hi)) = selected
-            && ui
-                .button(trf!(
-                    "Open selection {}–{} in sequence viewer",
-                    "Abrir selección {}–{} en el visor de secuencias",
-                    lo + 1,
-                    hi + 1
-                ))
-                .clicked()
-        {
-            request = Some(OpenSequenceRequest {
-                name: trf!(
-                    "{full_name} (selection {}–{})",
-                    "{full_name} (selección {}–{})",
-                    lo + 1,
-                    hi + 1
-                ),
-                sequence: sequence[lo..=hi].to_owned(),
-            });
-            ui.close();
-        }
-
-        ui.separator();
-        if ui
-            .button(tr!("Copy sequence", "Copiar secuencia"))
-            .clicked()
-        {
-            ui.ctx().copy_text(sequence.to_owned());
-            ui.close();
-        }
-        if let Some((lo, hi)) = selected
-            && ui
-                .button(trf!(
-                    "Copy selection {}–{}",
-                    "Copiar selección {}–{}",
-                    lo + 1,
-                    hi + 1
-                ))
-                .clicked()
-        {
-            ui.ctx().copy_text(sequence[lo..=hi].to_owned());
-            ui.close();
-        }
+        request = sequence_menu(ui, full_name, sequence, selected, open_consensus_label());
     });
 
     request
@@ -2257,6 +2230,52 @@ mod tests {
     }
 
     #[test]
+    fn read_menu_copies_the_sequence() {
+        use egui_kittest::kittest::Queryable;
+
+        let mut report = make_test_report();
+        report.reads = vec![SequencingReadView {
+            name: "A_forward".to_string(),
+            path: PathBuf::from("A_forward.ab1"),
+            sequence: "ACGT".to_string(),
+            quality: vec![30; 4],
+            chromatogram: Some(ChromatogramData {
+                a: vec![1; 40],
+                c: vec![1; 40],
+                g: vec![1; 40],
+                t: vec![1; 40],
+                base_positions: vec![0.0, 10.0, 20.0, 30.0],
+            }),
+        }];
+        let mut harness = results_harness(report);
+        harness.run_steps(3);
+        let button = harness.get_by_label("Open read in a new tab").rect();
+        let position = button.left_bottom() + egui::vec2(40.0, 60.0);
+        harness.hover_at(position);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.run_steps(3);
+        harness.get_by_label("Copy sequence").click();
+
+        let mut copied = None;
+        for _ in 0..3 {
+            harness.step();
+            for command in &harness.output().platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied = Some(text.clone());
+                }
+            }
+        }
+        assert_eq!(copied.as_deref(), Some("ACGT"));
+    }
+
+    #[test]
     fn warnings_come_before_the_chromatogram() {
         use egui_kittest::kittest::Queryable;
 
@@ -2536,7 +2555,7 @@ mod tests {
         crate::i18n::set_lang(crate::i18n::Lang::Es);
         assert_eq!(
             open_consensus_label(),
-            "Abrir consenso en el visor de secuencias"
+            "Abrir consenso en una pestaña nueva"
         );
         let markdown = to_markdown(&make_test_report());
         assert!(markdown.starts_with("# Informe de secuenciación: test"));

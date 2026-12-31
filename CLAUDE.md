@@ -18,7 +18,7 @@ Las tareas de código van en secuencia, nunca en paralelo (memoria limitada y to
 
 - Siempre `nice cargo check --workspace --tests -j2` y `nice cargo test --workspace --no-fail-fast -j2 -- --test-threads=2`; para acotar, `-p <crate>`. Nunca builds sin `-j2`.
 - **No ejecutar `cargo fmt`** global (reformatea archivos ajenos): usa `rustfmt --edition 2024 <archivo>` solo en los archivos editados y revisa `git diff --stat`.
-- Hay 16 tests de snapshot wgpu en `ui::app::ui_tests` (crate salas-ui) que ya fallan en esta máquina: `common_features` compact dark/light y zoom150 light, `gc_panel` dark/light, `new_sequence` dark, `primers_tab` dark/light, `search_compact` light, `home_snapshot_light`, `home_compact_snapshot_light`, `home_zoom150_snapshot_light`, `home_zoom150_menu_snapshot_light`, `home_recent_two_columns_snapshot_light`, `home_hidpi_snapshot_dark` y `home_theme_size_scale_matrix`. Cualquier otro fallo es real. No regenerar snapshots sin que el usuario lo pida.
+- Los tests de snapshot wgpu de `ui::app::ui_tests` (crate salas-ui) pasan en esta máquina y CI los omite (dependen del adaptador). Cualquier fallo es real. No regenerar snapshots sin que el usuario lo pida. La versión que dibujan es fija (`x.y.z`).
 
 ## Estructura por crates
 
