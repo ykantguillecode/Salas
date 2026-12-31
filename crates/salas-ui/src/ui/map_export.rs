@@ -185,7 +185,7 @@ pub(crate) fn map_file_stem(name: &str) -> String {
 }
 
 /// Fuentes propias solamente (Inter sans-serif, Hack monospace): las del sistema romperían el determinismo.
-fn pdf_options() -> usvg::Options<'static> {
+pub(crate) fn svg_options() -> usvg::Options<'static> {
     // shortcut: sin fuentes de respaldo, caracteres fuera de Inter/Hack no se dibujan; añadir una fuente si hace falta
     let mut db = usvg::fontdb::Database::new();
     db.load_font_data(crate::ui::fonts::INTER_REGULAR.to_vec());
@@ -206,7 +206,7 @@ fn pdf_options() -> usvg::Options<'static> {
 }
 
 fn pdf_tree(svg: &str) -> Result<usvg::Tree, String> {
-    usvg::Tree::from_str(svg, &pdf_options()).map_err(|e| pdf_error(&e))
+    usvg::Tree::from_str(svg, &svg_options()).map_err(|e| pdf_error(&e))
 }
 
 fn pdf_error(e: &dyn std::fmt::Display) -> String {

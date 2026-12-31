@@ -32,7 +32,9 @@ use crate::ui::sequencing_results_page::SequencingResultsState;
 use crate::ui::seqview::{self, DocId, Document, StoredDocumentExt};
 use crate::ui::settings;
 use crate::ui::settings_window::{self, SettingsDraft};
+use crate::ui::structure_viewer::{self, StructureState};
 use crate::ui::toolbar;
+use crate::ui::tree_view::{self, TreeState};
 use crate::ui::window_frame::WindowFrame;
 use crate::ui::{newseq, tabs, titlebar};
 use crate::{export, formats};
@@ -70,6 +72,8 @@ pub enum Tab {
     MsaResults(Box<MsaResultsState>),
     SequencingResults(Box<SequencingResultsState>),
     ReadComparison(Box<ReadComparisonState>),
+    Structure3D(Box<StructureState>),
+    Tree(Box<TreeState>),
 }
 
 impl Tab {
@@ -145,6 +149,16 @@ impl Tab {
             Self::SequencingResults(state) => {
                 let name = &state.report.dataset_name;
                 trf!("Sequencing: {name}", "Secuenciación: {name}")
+            }
+
+            Self::Structure3D(state) => {
+                let name = &state.structure.name;
+                trf!("Structure: {name}", "Estructura: {name}")
+            }
+
+            Self::Tree(state) => {
+                let name = &state.title;
+                trf!("Tree: {name}", "Árbol: {name}")
             }
 
             Self::ReadComparison(state) => {
@@ -253,6 +267,10 @@ pub struct Salas {
     /// Estado efímero del diálogo de alineamiento.
     alignment_dialog: AlignmentDialogState,
     anneal_dialog: crate::ui::anneal_dialog::AnnealDialogState,
+    search_dialog: crate::ui::search_dialog::SearchDialogState,
+    structure_dialog: crate::ui::structure_dialog::StructureDialogState,
+    phylo_dialog: crate::ui::phylo_dialog::PhyloDialogState,
+    plugins_dialog: crate::ui::plugins_dialog::PluginsDialogState,
     fusion_dialog: crate::ui::fusion_dialog::FusionDialogState,
     crispr_dialog: crate::ui::crispr_dialog::CrisprDialogState,
     splice_dialog: crate::ui::splice_dialog::SpliceDialogState,
@@ -328,6 +346,13 @@ impl Salas {
             .position(|tab| matches!(tab, Tab::Sequence(document) if document.id == id))
     }
 
+    /// Abre el fichero recibido por línea de órdenes, según su extensión.
+    pub fn open_initial_path(&mut self, path: PathBuf) {
+        // Absoluta: acaba en recientes y en las rutas de guardado.
+        let path = std::path::absolute(&path).unwrap_or(path);
+        self.open_by_extension(path);
+    }
+
     /// Estado inicial sin tocar disco ni configuración del usuario.
     fn blank() -> Self {
         Self {
@@ -390,6 +415,10 @@ impl Salas {
 
             alignment_dialog: AlignmentDialogState::new(),
             anneal_dialog: Default::default(),
+            search_dialog: Default::default(),
+            structure_dialog: Default::default(),
+            phylo_dialog: Default::default(),
+            plugins_dialog: Default::default(),
             fusion_dialog: Default::default(),
             crispr_dialog: Default::default(),
             splice_dialog: Default::default(),

@@ -82,6 +82,11 @@ pub fn show(ctx: &Context, page: &mut Option<HelpPage>) {
                     "Datos de enzimas de restricción: {}.",
                     ENZYME_CITATION
                 ));
+                ui.label(trf!(
+                    "Predicted structures: {}.",
+                    "Estructuras predichas: {}.",
+                    crate::services::alphafold::ATTRIBUTION
+                ));
             }
         },
     );

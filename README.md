@@ -10,7 +10,7 @@
 
 A desktop application for analysing and cloning DNA, RNA and protein sequences, written in Rust with [egui](https://github.com/emilk/egui). The interface is available in English and Spanish. Its workflow follows SnapGene's (map, sequence, enzymes, features, primers and history), with partial parity described below.
 
-**Version 1.0.0-beta.3.** This is a beta: the features work and are tested, but some models are deliberately reduced. Those shortcuts are declared in the code (`shortcut:` comments) and in the in-app help.
+**Version 1.0.0-beta.4.** This is a beta: the features work and are tested, but some models are deliberately reduced. Those shortcuts are declared in the code (`shortcut:` comments) and in the in-app help.
 
 ## Name
 
@@ -61,6 +61,23 @@ sudo apt install ./dist/salas_*.deb
 ```
 
 The package depends on the glibc version of the machine that built it, so build it on the oldest distribution you want to support. Regenerate the logo with `python3 packaging/make_logo.py` (requires Pillow).
+
+### Desktop integration: what there is and what there is not
+
+There is:
+
+- `salas <file>` opens the file (the `.desktop` uses `%f`).
+- `salas thumbnail -s <size> <input> <output.png>` renders the map without a window.
+- `salas search <query>` prints matching sequences from the recent folders as JSON.
+- A `.thumbnailer` and the `.grsx` MIME type, installed by the Linux packages (GNOME, Plasma 6.6 or later).
+- KRunner and GNOME Shell search (Linux, `.deb` and `.rpm`): `salas search-provider` is a D-Bus session service that looks in the recent folders and `~/Documents` for names or accessions of three letters or more; choosing a result opens the file.
+- File > Send to Severo.
+
+There is not:
+
+- macOS Quick Look extension or Spotlight importer: they need Xcode and signing. An appex would call `salas thumbnail -s 512 <in> <out.png>`.
+- Windows thumbnail provider: it needs a separate COM DLL.
+- Search provider from the AppImage: the D-Bus service is only registered by the `.deb` and `.rpm` packages.
 
 ## License
 

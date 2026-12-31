@@ -80,6 +80,8 @@ pub const SWISSPROT_EXTENSIONS: &[&str] = &["dat", "sp", "swiss"];
 pub const FASTQ_EXTENSIONS: &[&str] = &["fastq", "fq", "gz"];
 pub const GCK_EXTENSIONS: &[&str] = &["gck"];
 pub const XDNA_EXTENSIONS: &[&str] = &["xdna", "xprt"];
+pub const STRUCTURE_EXTENSIONS: &[&str] = &["pdb", "ent", "cif", "mmcif"];
+pub const TREE_EXTENSIONS: &[&str] = &["nwk", "newick", "tree", "ph", "tre"];
 pub const ABI_EXTENSIONS: &[&str] = &["ab1", "abi"];
 /// Lecturas de secuenciación: FASTQ y Sanger.
 pub const READ_EXTENSIONS: &[&str] = &["fastq", "fq", "gz", "ab1", "abi"];

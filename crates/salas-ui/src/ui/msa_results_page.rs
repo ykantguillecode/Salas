@@ -1,18 +1,26 @@
 //! Multiple sequence alignment results viewer tab.
 
-use crate::analysis::msa::{MsaResult, MsaTree, identity_matrix};
+use crate::analysis::msa::{MsaResult, MsaRow, MsaTree, identity_matrix};
+use crate::analysis::msa_color::{self, Column, ConservationScore, Scheme};
+use crate::analysis::msa_view::{self, RowOrder};
+use crate::analysis::phylo::tree::from_msa_tree;
+use crate::model::SeqKind;
 use crate::ui::layout::collapsing_header;
 use crate::ui::theme::{Palette, palette, spacing};
+use crate::ui::tree_view::TreeState;
 use eframe::egui::{
     self, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2,
     text::{LayoutJob, TextFormat},
 };
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 const VIEWER_ROW_HEIGHT: f32 = 22.0;
 const VIEWER_RULER_HEIGHT: f32 = 20.0;
-const VIEWER_CONSERVATION_HEIGHT: f32 = 20.0;
+const VIEWER_TRACK_HEIGHT: f32 = 20.0;
+const VIEWER_SYMBOL_HEIGHT: f32 = 14.0;
+/// Huecos a partir de los cuales Jalview no puntúa la conservación de una columna.
+const MAX_PERCENT_GAPS: f32 = 25.0;
 const VIEWER_NAME_MIN_WIDTH: f32 = 132.0;
 const VIEWER_NAME_MAX_WIDTH: f32 = 240.0;
 const VIEWER_END_GUTTER: f32 = 44.0;
@@ -31,16 +39,273 @@ pub struct MsaResultsState {
     pub status: Option<String>,
     /// Último error de exportación.
     pub error: Option<String>,
+    settings: ViewSettings,
+    /// Lo que se ve según `settings`; `None` cuando hay que recalcularlo.
+    view: Option<View>,
+    guide_tree_requested: bool,
 }
 
 impl MsaResultsState {
     pub fn new(result: MsaResult) -> Self {
         Self {
             result: Some(result),
-            status: None,
-            error: None,
+            ..Self::default()
         }
     }
+
+    /// Lo visible (como en las exportaciones), con su tipo y nombre de origen.
+    pub(crate) fn alignment_for_tree(&self) -> Option<(Vec<MsaRow>, SeqKind, String)> {
+        let original = self.result.as_ref()?;
+        let shown = self.view.as_ref().map_or(original, |view| &view.result);
+        let nucleotide = self
+            .view
+            .as_ref()
+            .map_or_else(|| is_nucleotide(&original.rows), |view| view.nucleotide);
+        let kind = if nucleotide {
+            SeqKind::Dna
+        } else {
+            SeqKind::Protein
+        };
+        let source = original.rows.first()?.name.clone();
+        Some((shown.rows.clone(), kind, source))
+    }
+
+    /// El árbol guía, si se pidió abrirlo en el visor.
+    pub(crate) fn take_guide_tree(&mut self) -> Option<TreeState> {
+        if !std::mem::take(&mut self.guide_tree_requested) {
+            return None;
+        }
+        let result = self.result.as_ref()?;
+        let names: Vec<String> = result.rows.iter().map(|row| row.name.clone()).collect();
+        Some(TreeState::new(
+            from_msa_tree(&result.tree, &names),
+            names.first()?.clone(),
+            tr!(
+                "Guide tree (UPGMA) built from pairwise distances; not a phylogeny.",
+                "Árbol guía (UPGMA) a partir de distancias por pares; no es una filogenia."
+            )
+            .to_owned(),
+        ))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorMode {
+    /// Color de la letra según la base.
+    Kind,
+    Scheme(Scheme),
+    Conservation,
+    Quality,
+}
+
+impl ColorMode {
+    fn available(nucleotide: bool) -> &'static [Self] {
+        if nucleotide {
+            &[
+                Self::Kind,
+                Self::Scheme(Scheme::Nucleotide),
+                Self::Scheme(Scheme::PercentIdentity),
+            ]
+        } else {
+            &[
+                Self::Kind,
+                Self::Scheme(Scheme::ClustalX),
+                Self::Scheme(Scheme::Zappo),
+                Self::Scheme(Scheme::Taylor),
+                Self::Scheme(Scheme::Hydrophobicity),
+                Self::Scheme(Scheme::Helix),
+                Self::Scheme(Scheme::Strand),
+                Self::Scheme(Scheme::Turn),
+                Self::Scheme(Scheme::Buried),
+                Self::Scheme(Scheme::PercentIdentity),
+                Self::Scheme(Scheme::Blosum62),
+                Self::Conservation,
+                Self::Quality,
+            ]
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Kind => tr!("Letters", "Letras"),
+            Self::Conservation => tr!("Conservation", "Conservación"),
+            Self::Quality => tr!("Quality", "Calidad"),
+            Self::Scheme(scheme) => match scheme {
+                Scheme::ClustalX => "Clustal X",
+                Scheme::Zappo => "Zappo",
+                Scheme::Taylor => "Taylor",
+                Scheme::Hydrophobicity => tr!("Hydrophobicity", "Hidrofobicidad"),
+                Scheme::Helix => tr!("Helix propensity", "Propensión a hélice"),
+                Scheme::Strand => tr!("Strand propensity", "Propensión a lámina"),
+                Scheme::Turn => tr!("Turn propensity", "Propensión a giro"),
+                Scheme::Buried => tr!("Buried index", "Índice de enterramiento"),
+                Scheme::PercentIdentity => tr!("% identity", "% de identidad"),
+                Scheme::Blosum62 => "BLOSUM62",
+                Scheme::Nucleotide => tr!("Nucleotide", "Nucleótidos"),
+            },
+        }
+    }
+}
+
+/// Bloque seleccionado, en filas y columnas visibles (ambas inclusivas).
+#[derive(Clone, Copy, Debug)]
+struct Selection {
+    anchor: (usize, usize),
+    head: (usize, usize),
+    dragging: bool,
+}
+
+impl Selection {
+    fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        self.anchor.0.min(self.head.0)..=self.anchor.0.max(self.head.0)
+    }
+
+    fn columns(&self) -> std::ops::RangeInclusive<usize> {
+        self.anchor.1.min(self.head.1)..=self.anchor.1.max(self.head.1)
+    }
+}
+
+struct ViewSettings {
+    /// `None` = el de partida según el tipo de secuencia.
+    coloring: Option<ColorMode>,
+    identity_threshold: f32,
+    fade_by_conservation: bool,
+    conservation_track: bool,
+    quality_track: bool,
+    consensus_track: bool,
+    occupancy_track: bool,
+    wrap: bool,
+    first_column: usize,
+    order: RowOrder,
+    /// Fila original de referencia para ordenar por identidad.
+    reference: usize,
+    /// Filas y columnas ocultas, con sus números originales.
+    hidden_rows: BTreeSet<usize>,
+    hidden_columns: BTreeSet<usize>,
+    hide_gap_columns: bool,
+    redundancy: f32,
+    selection: Option<Selection>,
+}
+
+impl Default for ViewSettings {
+    fn default() -> Self {
+        Self {
+            coloring: None,
+            identity_threshold: 0.0,
+            fade_by_conservation: false,
+            conservation_track: true,
+            quality_track: false,
+            consensus_track: true,
+            occupancy_track: false,
+            wrap: true,
+            first_column: 0,
+            order: RowOrder::Original,
+            reference: 0,
+            hidden_rows: BTreeSet::new(),
+            hidden_columns: BTreeSet::new(),
+            hide_gap_columns: false,
+            redundancy: 90.0,
+            selection: None,
+        }
+    }
+}
+
+/// Alineamiento visible con sus cuentas por columna, calculado una sola vez.
+struct View {
+    result: MsaResult,
+    /// Número original de cada fila y columna visibles.
+    rows: Vec<usize>,
+    columns: Vec<usize>,
+    stats: Vec<Column>,
+    conservation: Vec<ConservationScore>,
+    quality: Vec<f32>,
+    nucleotide: bool,
+}
+
+impl View {
+    fn new(original: &MsaResult, settings: &ViewSettings) -> Self {
+        let rows: Vec<usize> = msa_view::row_order(original, settings.order, settings.reference)
+            .into_iter()
+            .filter(|row| !settings.hidden_rows.contains(row))
+            .collect();
+        let (result, columns) = msa_view::visible(
+            original,
+            &rows,
+            &settings.hidden_columns,
+            settings.hide_gap_columns,
+        );
+        let nucleotide = is_nucleotide(&original.rows);
+        Self {
+            stats: msa_color::columns(&result.rows),
+            conservation: msa_color::conservation(&result.rows, MAX_PERCENT_GAPS),
+            quality: msa_color::quality(&result.rows),
+            result,
+            rows,
+            columns,
+            nucleotide,
+        }
+    }
+
+    fn coloring(&self, settings: &ViewSettings) -> ColorMode {
+        settings.coloring.unwrap_or(if self.nucleotide {
+            ColorMode::Kind
+        } else {
+            ColorMode::Scheme(Scheme::ClustalX)
+        })
+    }
+
+    /// Color de fondo de una celda; `None` si va sin fondo.
+    fn cell_color(&self, settings: &ViewSettings, column: usize, residue: u8) -> Option<Color32> {
+        if residue == b'-' || residue == b'.' {
+            return None;
+        }
+        // Intensidad propia de Salas: de blanco al azul medio de Jalview.
+        let shade = |fraction: f32| {
+            let mix = |to: u8| (255.0 - (255.0 - f32::from(to)) * fraction) as u8;
+            [mix(100), mix(100), 255]
+        };
+        let rgb = match self.coloring(settings) {
+            ColorMode::Kind => return None,
+            ColorMode::Conservation => shade(self.conservation.get(column)?.fraction()),
+            ColorMode::Quality => shade(*self.quality.get(column)?),
+            ColorMode::Scheme(scheme) => {
+                let stats = self.stats.get(column)?;
+                if !msa_color::above_threshold(stats, residue, settings.identity_threshold) {
+                    return None;
+                }
+                let color = msa_color::scheme_color(scheme, stats, residue)?;
+                if settings.fade_by_conservation && !self.nucleotide {
+                    msa_color::fade_by_conservation(color, *self.conservation.get(column)?)?
+                } else {
+                    color
+                }
+            }
+        };
+        Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+    }
+
+    fn selection_fasta(&self, selection: Selection) -> String {
+        let mut fasta = String::new();
+        for row in self
+            .result
+            .rows
+            .iter()
+            .take(selection.rows().end() + 1)
+            .skip(*selection.rows().start())
+        {
+            let sequence = row.sequence.get(selection.columns()).unwrap_or_default();
+            let _ = writeln!(fasta, ">{}\n{sequence}", row.name);
+        }
+        fasta
+    }
+}
+
+fn is_nucleotide(rows: &[MsaRow]) -> bool {
+    rows.iter().all(|row| {
+        row.sequence
+            .bytes()
+            .all(|b| b"ACGTUN-".contains(&b.to_ascii_uppercase()))
+    })
 }
 
 /// Muestra la pestaña de resultados del MSA; devuelve `true` si se pidió cerrarla.
@@ -49,6 +314,9 @@ pub fn show(ui: &mut Ui, state: &mut MsaResultsState) -> bool {
         result,
         status,
         error,
+        settings,
+        view,
+        guide_tree_requested,
     } = state;
 
     let Some(result) = result.as_ref() else {
@@ -66,13 +334,23 @@ pub fn show(ui: &mut Ui, state: &mut MsaResultsState) -> bool {
     };
 
     let mut close = false;
-    show_result(ui, result, status, error, &mut || close = true);
+    let view = view.get_or_insert_with(|| View::new(result, settings));
+    show_result(ui, result, view, settings, status, error, &mut || {
+        close = true
+    });
+    // Se pide por la memoria de egui para no alargar más `show_result`.
+    *guide_tree_requested |= ui.data_mut(|data| {
+        data.remove_temp::<bool>(guide_tree_id())
+            .unwrap_or_default()
+    });
     close
 }
 
 fn show_result(
     ui: &mut Ui,
     result: &MsaResult,
+    view: &mut View,
+    settings: &mut ViewSettings,
     status: &mut Option<String>,
     error: &mut Option<String>,
     on_close: &mut dyn FnMut(),
@@ -170,11 +448,16 @@ fn show_result(
     show_identity_matrix(ui, result);
     ui.add_space(spacing::SP_XS);
 
-    show_alignment_viewer(ui, result);
-
+    // Se exporta lo visible; el árbol guía siempre es el de todas las filas.
     if let Some(format) = export_request {
-        export_alignment(status, error, result, format);
+        let source = match format {
+            MsaExport::Newick => result,
+            _ => &view.result,
+        };
+        export_alignment(status, error, source, format);
     }
+
+    show_alignment_viewer(ui, result, view, settings);
 }
 
 fn stat_chip(ui: &mut Ui, label: &str, value: String) {
@@ -197,6 +480,10 @@ fn stat_chip(ui: &mut Ui, label: &str, value: String) {
         });
 }
 
+fn guide_tree_id() -> egui::Id {
+    egui::Id::unique("msa_open_guide_tree")
+}
+
 fn show_guide_tree(ui: &mut Ui, result: &MsaResult) {
     collapsing_header(
         ui,
@@ -216,6 +503,16 @@ fn show_guide_tree(ui: &mut Ui, result: &MsaResult) {
             let names: Vec<String> = result.rows.iter().map(|row| row.name.clone()).collect();
             let newick = result.tree.to_newick(&names);
             ui.add_space(spacing::SP_XS);
+            if ui
+                .button(tr!(
+                    "Open in the tree viewer",
+                    "Abrir en el visor de árboles"
+                ))
+                .clicked()
+            {
+                ui.data_mut(|data| data.insert_temp(guide_tree_id(), true));
+                ui.ctx().request_repaint();
+            }
             ui.collapsing("Newick", |ui| {
                 ui.label(RichText::new(newick).monospace().size(10.5));
             });
@@ -345,12 +642,27 @@ fn block_count(total: usize, bases: usize) -> usize {
     }
 }
 
-fn block_height(rows: usize) -> f32 {
-    VIEWER_RULER_HEIGHT
-        + VIEWER_CONSERVATION_HEIGHT
-        + VIEWER_ROW_HEIGHT
-        + rows as f32 * VIEWER_ROW_HEIGHT
-        + VIEWER_BLOCK_GAP
+fn block_height(view: &View, settings: &ViewSettings) -> f32 {
+    let symbols = if view.nucleotide {
+        0.0
+    } else {
+        VIEWER_SYMBOL_HEIGHT
+    };
+    let mut height =
+        VIEWER_RULER_HEIGHT + view.result.rows.len() as f32 * VIEWER_ROW_HEIGHT + VIEWER_BLOCK_GAP;
+    if settings.conservation_track {
+        height += VIEWER_TRACK_HEIGHT + symbols;
+    }
+    if settings.quality_track && !view.nucleotide {
+        height += VIEWER_TRACK_HEIGHT;
+    }
+    if settings.consensus_track {
+        height += VIEWER_TRACK_HEIGHT + VIEWER_SYMBOL_HEIGHT;
+    }
+    if settings.occupancy_track {
+        height += VIEWER_TRACK_HEIGHT;
+    }
+    height
 }
 
 fn residue_position(sequence: &str, aligned_end: usize) -> usize {
@@ -360,7 +672,12 @@ fn residue_position(sequence: &str, aligned_end: usize) -> usize {
         .count()
 }
 
-fn show_alignment_viewer(ui: &mut Ui, result: &MsaResult) {
+fn show_alignment_viewer(
+    ui: &mut Ui,
+    original: &MsaResult,
+    view: &mut View,
+    settings: &mut ViewSettings,
+) {
     let p = palette(ui);
 
     egui::Frame::new()
@@ -369,8 +686,7 @@ fn show_alignment_viewer(ui: &mut Ui, result: &MsaResult) {
         .corner_radius(6)
         .inner_margin(egui::Margin::same(spacing::SP_SM as i8))
         .show(ui, |ui| {
-            let total = result.aligned_len();
-            if total == 0 {
+            if original.aligned_len() == 0 {
                 ui.weak(tr!(
                     "The alignment has no columns.",
                     "El alineamiento no contiene columnas."
@@ -379,13 +695,42 @@ fn show_alignment_viewer(ui: &mut Ui, result: &MsaResult) {
             }
 
             let metrics = ViewerMetrics::for_ui(ui);
-            let blocks = block_count(total, metrics.bases);
-            show_viewer_toolbar(ui, total, blocks, metrics.bases);
+            if show_viewer_toolbar(ui, original, view, settings, metrics.bases) {
+                settings.selection = None;
+                *view = View::new(original, settings);
+            }
+            if let Some(selection) = settings.selection {
+                if ui.input(|i| i.events.contains(&egui::Event::Copy)) {
+                    ui.ctx().copy_text(view.selection_fasta(selection));
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    settings.selection = None;
+                }
+            }
             ui.add_space(spacing::SP_XS);
 
+            let total = view.result.aligned_len();
+            if total == 0 {
+                ui.weak(tr!(
+                    "Every column is hidden.",
+                    "Todas las columnas están ocultas."
+                ));
+                return;
+            }
+
+            let first = if settings.wrap {
+                0
+            } else {
+                scroll_columns(ui, settings, &metrics, total)
+            };
             let p = palette(ui);
-            let block_height = block_height(result.rows.len());
-            let available_height = ui.available_height().max(block_height);
+            let blocks = if settings.wrap {
+                block_count(total, metrics.bases)
+            } else {
+                1
+            };
+            let block_height = block_height(view, settings);
+            let available_height = ui.available_height().max(VIEWER_RULER_HEIGHT * 4.0);
 
             egui::ScrollArea::vertical()
                 .id_salt("msa_alignment_blocks")
@@ -395,20 +740,58 @@ fn show_alignment_viewer(ui: &mut Ui, result: &MsaResult) {
                 .show_rows(ui, block_height, blocks, |ui, visible| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for block in visible {
-                        let start = block * metrics.bases;
+                        let start = first + block * metrics.bases;
                         let end = (start + metrics.bases).min(total);
-                        draw_alignment_block(ui, &metrics, result, start, end, &p);
+                        draw_alignment_block(
+                            ui, &metrics, original, view, settings, start, end, &p,
+                        );
                     }
                 });
         });
 }
 
-fn show_viewer_toolbar(ui: &mut Ui, total: usize, blocks: usize, bases: usize) {
+/// Sin ajuste de línea hay un solo bloque y se elige su primera columna.
+fn scroll_columns(
+    ui: &mut Ui,
+    settings: &mut ViewSettings,
+    metrics: &ViewerMetrics,
+    total: usize,
+) -> usize {
+    let last = total.saturating_sub(metrics.bases);
+    let mut first = settings.first_column.min(last);
+    if last > 0 {
+        let delta = ui.input(|i| i.smooth_scroll_delta.x);
+        if delta != 0.0 && ui.rect_contains_pointer(ui.max_rect()) {
+            let columns = (delta / metrics.char_width).round() as isize;
+            first = first.saturating_add_signed(-columns).min(last);
+        }
+        let mut shown = first + 1;
+        ui.add(
+            egui::Slider::new(&mut shown, 1..=last + 1)
+                .text(tr!("First column", "Primera columna")),
+        );
+        first = shown - 1;
+    }
+    settings.first_column = first;
+    first
+}
+
+/// Devuelve `true` si cambian las filas o columnas visibles.
+fn show_viewer_toolbar(
+    ui: &mut Ui,
+    original: &MsaResult,
+    view: &View,
+    settings: &mut ViewSettings,
+    bases: usize,
+) -> bool {
     let p = palette(ui);
     let colors = ViewerColors::for_ui(ui);
+    let total = view.result.aligned_len();
+    let blocks = block_count(total, bases);
+    let mut changed = false;
 
     ui.horizontal_wrapped(|ui| {
-        let summary = if blocks > 1 {
+        let summary = if blocks > 1 && settings.wrap {
             trf!(
                 "{blocks} blocks · {bases} columns per block",
                 "{blocks} bloques · {bases} columnas por bloque"
@@ -422,57 +805,223 @@ fn show_viewer_toolbar(ui: &mut Ui, total: usize, blocks: usize, bases: usize) {
                 "{total} columnas"
             )
         };
-        ui.label(
-            RichText::new(summary)
-                .monospace()
-                .size(10.5)
-                .color(p.fg_muted),
-        );
+        let small = |text: String| RichText::new(text).monospace().size(10.5);
+        ui.label(small(summary).color(p.fg_muted));
+        let hidden_rows = original.rows.len() - view.rows.len();
+        let hidden_columns = original.aligned_len() - total;
+        if hidden_rows + hidden_columns > 0 {
+            ui.label(
+                small(trf!(
+                    "hidden: {hidden_rows} rows, {hidden_columns} columns",
+                    "ocultas: {hidden_rows} filas, {hidden_columns} columnas"
+                ))
+                .color(p.warning),
+            );
+        }
 
         ui.add_space(spacing::SP_XS);
         ui.separator();
-        ui.label(RichText::new("Bases").size(9.5).color(p.fg_subtle));
-        for base in *b"ACGT" {
-            ui.label(
-                RichText::new((base as char).to_string())
-                    .monospace()
-                    .strong()
-                    .size(10.5)
-                    .color(colors.base(base)),
-            );
+        let mut mode = view.coloring(settings);
+        ui.label(tr!("Colour", "Color"));
+        egui::ComboBox::from_id_salt("msa_coloring")
+            .selected_text(mode.label())
+            .show_ui(ui, |ui| {
+                for &option in ColorMode::available(view.nucleotide) {
+                    if ui
+                        .selectable_value(&mut mode, option, option.label())
+                        .changed()
+                    {
+                        settings.coloring = Some(option);
+                    }
+                }
+            });
+        match mode {
+            ColorMode::Kind => {
+                for base in *b"ACGT" {
+                    ui.label(
+                        RichText::new((base as char).to_string())
+                            .monospace()
+                            .strong()
+                            .size(10.5)
+                            .color(colors.base(base)),
+                    );
+                }
+            }
+            ColorMode::Scheme(_) => {
+                ui.add(
+                    egui::DragValue::new(&mut settings.identity_threshold)
+                        .range(0.0..=100.0)
+                        .prefix(tr!("identity ≥ ", "identidad ≥ "))
+                        .suffix(" %"),
+                );
+                if !view.nucleotide {
+                    ui.checkbox(
+                        &mut settings.fade_by_conservation,
+                        tr!("Fade by conservation", "Atenuar por conservación"),
+                    );
+                }
+            }
+            ColorMode::Conservation | ColorMode::Quality => {}
+        }
+
+        ui.separator();
+        ui.checkbox(
+            &mut settings.conservation_track,
+            tr!("Conservation", "Conservación"),
+        );
+        if !view.nucleotide {
+            ui.checkbox(&mut settings.quality_track, tr!("Quality", "Calidad"));
+        }
+        ui.checkbox(&mut settings.consensus_track, tr!("Consensus", "Consenso"));
+        ui.checkbox(&mut settings.occupancy_track, tr!("Occupancy", "Ocupación"));
+        ui.checkbox(&mut settings.wrap, tr!("Wrap", "Ajustar línea"));
+
+        ui.separator();
+        ui.menu_button(tr!("Rows and columns", "Filas y columnas"), |ui| {
+            changed |= rows_and_columns_menu(ui, original, view, settings);
+        });
+        // Siempre visible: si apareciera al arrastrar, las filas saltarían.
+        let copy = egui::Button::new(tr!("Copy as FASTA", "Copiar como FASTA"));
+        if ui.add_enabled(settings.selection.is_some(), copy).clicked()
+            && let Some(selection) = settings.selection
+        {
+            ui.ctx().copy_text(view.selection_fasta(selection));
         }
     });
+    changed
 }
 
+fn rows_and_columns_menu(
+    ui: &mut Ui,
+    original: &MsaResult,
+    view: &View,
+    settings: &mut ViewSettings,
+) -> bool {
+    let mut changed = false;
+    let selection = settings.selection;
+
+    ui.label(tr!("Row order", "Orden de las filas"));
+    for (order, label) in [
+        (RowOrder::Original, tr!("Original", "Original")),
+        (RowOrder::Name, tr!("By name", "Por nombre")),
+        (
+            RowOrder::Identity,
+            tr!(
+                "By identity with reference",
+                "Por identidad con la referencia"
+            ),
+        ),
+        (RowOrder::Tree, tr!("By guide tree", "Por el árbol guía")),
+    ] {
+        if ui.radio(settings.order == order, label).clicked() {
+            settings.order = order;
+            // La referencia es la primera fila seleccionada.
+            settings.reference = selection
+                .and_then(|s| view.rows.get(*s.rows().start()).copied())
+                .unwrap_or(0);
+            changed = true;
+        }
+    }
+    ui.separator();
+    changed |= ui
+        .checkbox(
+            &mut settings.hide_gap_columns,
+            tr!("Remove gap-only columns", "Quitar columnas solo con huecos"),
+        )
+        .changed();
+    ui.add(
+        egui::DragValue::new(&mut settings.redundancy)
+            .range(0.0..=100.0)
+            .prefix(tr!("identity ≥ ", "identidad ≥ "))
+            .suffix(" %"),
+    );
+    if ui
+        .button(tr!(
+            "Hide redundant sequences",
+            "Ocultar secuencias redundantes"
+        ))
+        .clicked()
+    {
+        let redundant = msa_view::redundant_rows(&view.result.rows, settings.redundancy);
+        settings
+            .hidden_rows
+            .extend(redundant.into_iter().map(|row| view.rows[row]));
+        changed = true;
+    }
+    ui.separator();
+    let columns = egui::Button::new(tr!(
+        "Hide selected columns",
+        "Ocultar columnas seleccionadas"
+    ));
+    if ui.add_enabled(selection.is_some(), columns).clicked()
+        && let Some(selection) = selection
+    {
+        settings
+            .hidden_columns
+            .extend(selection.columns().filter_map(|c| view.columns.get(c)));
+        changed = true;
+    }
+    let rows = egui::Button::new(tr!("Hide selected rows", "Ocultar filas seleccionadas"));
+    // Al menos una fila queda visible.
+    let can_hide = selection.is_some_and(|s| s.rows().count() < view.rows.len());
+    if ui.add_enabled(can_hide, rows).clicked()
+        && let Some(selection) = selection
+    {
+        settings
+            .hidden_rows
+            .extend(selection.rows().filter_map(|r| view.rows.get(r)));
+        changed = true;
+    }
+    let hidden =
+        view.rows.len() < original.rows.len() || view.columns.len() < original.aligned_len();
+    if ui
+        .add_enabled(hidden, egui::Button::new(tr!("Show all", "Mostrar todo")))
+        .clicked()
+    {
+        settings.hidden_rows.clear();
+        settings.hidden_columns.clear();
+        settings.hide_gap_columns = false;
+        changed = true;
+    }
+    changed
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_alignment_block(
     ui: &mut Ui,
     metrics: &ViewerMetrics,
-    result: &MsaResult,
+    original: &MsaResult,
+    view: &View,
+    settings: &mut ViewSettings,
     start: usize,
     end: usize,
     p: &Palette,
 ) {
-    let page_len = end - start;
     let colors = ViewerColors::for_ui(ui);
 
-    draw_viewer_ruler(ui, metrics, start, page_len, p);
-    draw_conservation_strip(ui, metrics, result, start, page_len, p);
-    draw_consensus_row(ui, metrics, result, start, end, p);
-
-    for (index, row) in result.rows.iter().enumerate() {
-        draw_sequence_row(ui, metrics, row, index, result, start, end, &colors, p);
+    draw_viewer_ruler(ui, metrics, &view.columns[start..end], p);
+    for index in 0..view.result.rows.len() {
+        draw_sequence_row(
+            ui, metrics, original, view, settings, index, start, end, &colors, p,
+        );
+    }
+    if settings.conservation_track {
+        draw_conservation_strip(ui, metrics, view, start, end, p);
+    }
+    if settings.quality_track && !view.nucleotide {
+        draw_quality_strip(ui, metrics, view, start, end, p);
+    }
+    if settings.consensus_track {
+        draw_consensus_row(ui, metrics, view, start, end, p);
+    }
+    if settings.occupancy_track {
+        draw_occupancy_strip(ui, metrics, view, start, end, p);
     }
 
     ui.add_space(VIEWER_BLOCK_GAP);
 }
 
-fn draw_viewer_ruler(
-    ui: &mut Ui,
-    metrics: &ViewerMetrics,
-    start: usize,
-    page_len: usize,
-    p: &Palette,
-) {
+fn draw_viewer_ruler(ui: &mut Ui, metrics: &ViewerMetrics, columns: &[usize], p: &Palette) {
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(metrics.row_width, VIEWER_RULER_HEIGHT),
         Sense::hover(),
@@ -484,8 +1033,8 @@ fn draw_viewer_ruler(
             trf!(
                 "Alignment ruler, columns {} to {}",
                 "Regla del alineamiento, columnas {} a {}",
-                start + 1,
-                start + page_len
+                columns.first().map_or(0, |c| c + 1),
+                columns.last().map_or(0, |c| c + 1)
             ),
         )
     });
@@ -525,12 +1074,12 @@ fn draw_viewer_ruler(
     );
 
     let number_font = FontId::monospace(9.5);
-    for offset in (0..page_len).step_by(10) {
+    for offset in (0..columns.len()).step_by(10) {
         let x = metrics.grid_x(rect) + offset as f32 * metrics.char_width;
         painter.text(
             egui::pos2(x + 1.0, rect.center().y),
             Align2::LEFT_CENTER,
-            (start + offset + 1).to_string(),
+            (columns[offset] + 1).to_string(),
             number_font.clone(),
             p.fg_subtle,
         );
@@ -552,42 +1101,38 @@ fn draw_viewer_ruler(
     );
 }
 
-fn draw_conservation_strip(
+/// Pista de anotación: una barra por columna (altura 0..=1 y color) y,
+/// opcionalmente, una letra encima.
+fn draw_track(
     ui: &mut Ui,
     metrics: &ViewerMetrics,
-    result: &MsaResult,
-    start: usize,
-    page_len: usize,
+    title: &str,
+    announcement: String,
+    bars: &[(f32, Color32)],
+    symbols: Option<&str>,
     p: &Palette,
-) {
+) -> egui::Response {
+    let symbol_height = if symbols.is_some() {
+        VIEWER_SYMBOL_HEIGHT
+    } else {
+        0.0
+    };
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(metrics.row_width, VIEWER_CONSERVATION_HEIGHT),
+        Vec2::new(metrics.row_width, VIEWER_TRACK_HEIGHT + symbol_height),
         Sense::hover(),
     );
-    response.widget_info(|| {
-        let n = result.conservation.len().max(1) as f32;
-        let mean = result.conservation.iter().sum::<f32>() / n * 100.0;
-        egui::WidgetInfo::labeled(
-            egui::Role::Canvas,
-            true,
-            trf!(
-                "Conservation, columns {} to {}, mean {:.0}%",
-                "Conservación, columnas {} a {}, media {:.0} %",
-                start + 1,
-                start + page_len,
-                mean
-            ),
-        )
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, announcement.clone()));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, p.surface);
-
-    let label_font = FontId::proportional(9.5);
     painter.text(
         rect.left_top() + Vec2::new(8.0, rect.height() / 2.0),
         Align2::LEFT_CENTER,
-        tr!("Conservation", "Conservación"),
-        label_font,
+        title,
+        FontId::proportional(9.5),
         p.fg_muted,
     );
 
@@ -609,23 +1154,8 @@ fn draw_conservation_strip(
         Stroke::new(1.0, p.divider),
     );
 
-    for offset in 0..page_len {
-        let value = result
-            .conservation
-            .get(start + offset)
-            .copied()
-            .unwrap_or(1.0)
-            .clamp(0.0, 1.0);
-        let (height, color) = if value >= 0.999 {
-            (2.0, p.success)
-        } else if value >= 0.8 {
-            (5.0, p.success)
-        } else if value >= 0.5 {
-            (7.0, p.warning)
-        } else {
-            (10.0, p.danger)
-        };
-
+    for (offset, &(value, color)) in bars.iter().enumerate() {
+        let height = value.clamp(0.0, 1.0) * (VIEWER_TRACK_HEIGHT - 6.0);
         let x = metrics.grid_x(rect) + offset as f32 * metrics.char_width;
         painter.rect_filled(
             Rect::from_min_max(
@@ -637,112 +1167,195 @@ fn draw_conservation_strip(
         );
     }
 
+    if let Some(symbols) = symbols {
+        let font = base_font();
+        let job = sequence_job(symbols.as_bytes(), &font, p.fg, |_, base| {
+            if base == b'-' { p.fg_subtle } else { p.fg }
+        });
+        let galley = painter.layout_job(job);
+        painter.galley(egui::pos2(metrics.grid_x(rect), rect.top()), galley, p.fg);
+    }
+
     painter.line_segment(
         [
             egui::pos2(rect.left(), rect.bottom() - 0.5),
             egui::pos2(rect.right(), rect.bottom() - 0.5),
         ],
         Stroke::new(1.0, p.divider),
+    );
+    response
+}
+
+fn draw_conservation_strip(
+    ui: &mut Ui,
+    metrics: &ViewerMetrics,
+    view: &View,
+    start: usize,
+    end: usize,
+    p: &Palette,
+) {
+    let values = &view.result.conservation;
+    let mean = values.iter().sum::<f32>() / values.len().max(1) as f32 * 100.0;
+    let bars: Vec<(f32, Color32)> = values[start..end]
+        .iter()
+        .map(|&value| {
+            let (height, color) = if value >= 0.999 {
+                (2.0, p.success)
+            } else if value >= 0.8 {
+                (5.0, p.success)
+            } else if value >= 0.5 {
+                (7.0, p.warning)
+            } else {
+                (10.0, p.danger)
+            };
+            (height / (VIEWER_TRACK_HEIGHT - 6.0), color)
+        })
+        .collect();
+    // La puntuación de Livingstone-Barton solo tiene sentido en proteínas.
+    let symbols: Option<String> = (!view.nucleotide).then(|| {
+        view.conservation[start..end]
+            .iter()
+            .map(|score| score.symbol())
+            .collect()
+    });
+    draw_track(
+        ui,
+        metrics,
+        tr!("Conservation", "Conservación"),
+        trf!(
+            "Conservation, columns {} to {}, mean {:.0}%",
+            "Conservación, columnas {} a {}, media {:.0} %",
+            start + 1,
+            end,
+            mean
+        ),
+        &bars,
+        symbols.as_deref(),
+        p,
+    );
+}
+
+fn draw_quality_strip(
+    ui: &mut Ui,
+    metrics: &ViewerMetrics,
+    view: &View,
+    start: usize,
+    end: usize,
+    p: &Palette,
+) {
+    let bars: Vec<(f32, Color32)> = view.quality[start..end]
+        .iter()
+        .map(|&value| (value, p.warning))
+        .collect();
+    draw_track(
+        ui,
+        metrics,
+        tr!("Quality", "Calidad"),
+        trf!(
+            "Quality, columns {} to {}",
+            "Calidad, columnas {} a {}",
+            start + 1,
+            end
+        ),
+        &bars,
+        None,
+        p,
+    );
+}
+
+fn draw_occupancy_strip(
+    ui: &mut Ui,
+    metrics: &ViewerMetrics,
+    view: &View,
+    start: usize,
+    end: usize,
+    p: &Palette,
+) {
+    let bars: Vec<(f32, Color32)> = view.stats[start..end]
+        .iter()
+        .map(|c| (1.0 - c.gaps as f32 / c.rows.max(1) as f32, p.fg_subtle))
+        .collect();
+    draw_track(
+        ui,
+        metrics,
+        tr!("Occupancy", "Ocupación"),
+        trf!(
+            "Occupancy, columns {} to {}",
+            "Ocupación, columnas {} a {}",
+            start + 1,
+            end
+        ),
+        &bars,
+        None,
+        p,
     );
 }
 
 fn draw_consensus_row(
     ui: &mut Ui,
     metrics: &ViewerMetrics,
-    result: &MsaResult,
+    view: &View,
     start: usize,
     end: usize,
     p: &Palette,
 ) {
-    let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(metrics.row_width, VIEWER_ROW_HEIGHT),
-        Sense::hover(),
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Canvas,
-            true,
-            trf!(
-                "Consensus, columns {} to {}, {} sequences",
-                "Consenso, columnas {} a {}, {} secuencias",
-                start + 1,
-                end,
-                result.rows.len()
-            ),
-        )
-    });
-    let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, p.bg);
-
-    let separator_x = metrics.grid_x(rect) - 6.0;
-    painter.line_segment(
-        [
-            egui::pos2(separator_x, rect.top()),
-            egui::pos2(separator_x, rect.bottom()),
-        ],
-        Stroke::new(1.0, p.divider),
-    );
-
-    painter.text(
-        rect.left_center() + Vec2::new(8.0, 0.0),
-        Align2::LEFT_CENTER,
+    let bars: Vec<(f32, Color32)> = view.stats[start..end]
+        .iter()
+        .map(|c| (c.identity() / 100.0, p.fg_subtle))
+        .collect();
+    let response = draw_track(
+        ui,
+        metrics,
         tr!("Consensus", "Consenso"),
-        FontId::new(11.0, crate::ui::fonts::bold()),
-        p.fg,
-    );
-
-    let consensus = result.consensus.as_bytes();
-    let segment = consensus
-        .get(start..end.min(consensus.len()))
-        .unwrap_or_default();
-    let font = base_font();
-    let job = consensus_job(segment, &font, p.fg, p.fg_subtle);
-    let galley = painter.layout_job(job);
-    painter.galley(
-        egui::pos2(
-            metrics.grid_x(rect),
-            rect.center().y - galley.size().y / 2.0,
+        trf!(
+            "Consensus, columns {} to {}, {} sequences",
+            "Consenso, columnas {} a {}, {} secuencias",
+            start + 1,
+            end,
+            view.result.rows.len()
         ),
-        galley,
-        p.fg,
+        &bars,
+        view.result.consensus.get(start..end),
+        p,
     );
-
-    painter.line_segment(
-        [
-            egui::pos2(rect.left(), rect.top() + 0.5),
-            egui::pos2(rect.right(), rect.top() + 0.5),
-        ],
-        Stroke::new(1.0, p.divider),
-    );
-    painter.line_segment(
-        [
-            egui::pos2(rect.left(), rect.bottom() - 0.5),
-            egui::pos2(rect.right(), rect.bottom() - 0.5),
-        ],
-        Stroke::new(1.0, p.border),
-    );
-
-    response.on_hover_text(tr!(
-        "Majority consensus: the most frequent base in each column of the block.",
-        "Consenso mayoritario: la base más frecuente en cada columna del bloque."
-    ));
+    let left = response.rect.left() + metrics.name_width;
+    let column = response
+        .hover_pos()
+        .filter(|pos| pos.x >= left)
+        .map(|pos| start + ((pos.x - left) / metrics.char_width) as usize)
+        .filter(|&column| column < end);
+    response.on_hover_text(match column {
+        Some(column) => trf!(
+            "Column {}: {:.0}% identity",
+            "Columna {}: {:.0} % de identidad",
+            view.columns[column] + 1,
+            view.stats[column].identity()
+        ),
+        None => tr!(
+            "Majority consensus: the most frequent base in each column of the block.",
+            "Consenso mayoritario: la base más frecuente en cada columna del bloque."
+        )
+        .to_owned(),
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_sequence_row(
     ui: &mut Ui,
     metrics: &ViewerMetrics,
-    row: &crate::analysis::msa::MsaRow,
+    original: &MsaResult,
+    view: &View,
+    settings: &mut ViewSettings,
     index: usize,
-    result: &MsaResult,
     start: usize,
     end: usize,
     colors: &ViewerColors,
     p: &Palette,
 ) {
+    let row = &view.result.rows[index];
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(metrics.row_width, VIEWER_ROW_HEIGHT),
-        Sense::hover(),
+        Sense::click_and_drag(),
     );
     response.widget_info(|| {
         let gaps = row.sequence.bytes().filter(|&b| b == b'-').count();
@@ -763,6 +1376,10 @@ fn draw_sequence_row(
             ),
         )
     });
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    select_cells(ui, &response, metrics, settings, index, start, end);
     let painter = ui.painter();
 
     if index % 2 == 1 {
@@ -816,8 +1433,12 @@ fn draw_sequence_row(
         .unwrap_or_default();
 
     // Resalta las celdas que se apartan del consenso, como en MEGA.
-    let consensus = result.consensus.as_bytes();
+    let mode = view.coloring(settings);
+    let consensus = view.result.consensus.as_bytes();
     for (offset, &base) in segment.iter().enumerate() {
+        if mode != ColorMode::Kind {
+            break;
+        }
         let expected = consensus.get(start + offset).copied();
         if base == b'-'
             || base == b'.'
@@ -839,8 +1460,32 @@ fn draw_sequence_row(
         );
     }
 
+    let cells: Vec<Option<Color32>> = segment
+        .iter()
+        .enumerate()
+        .map(|(offset, &base)| view.cell_color(settings, start + offset, base))
+        .collect();
+    for (offset, color) in cells.iter().enumerate() {
+        if let Some(color) = color {
+            let x = metrics.grid_x(rect) + offset as f32 * metrics.char_width;
+            painter.rect_filled(
+                Rect::from_min_size(
+                    egui::pos2(x, rect.top() + 1.0),
+                    Vec2::new(metrics.char_width, rect.height() - 2.0),
+                ),
+                0.0,
+                *color,
+            );
+        }
+    }
+
     let font = base_font();
-    let job = sequence_job(segment, &font, colors, p.fg);
+    let job = sequence_job(segment, &font, p.fg, |offset, base| match cells[offset] {
+        _ if mode == ColorMode::Kind => colors.base(base),
+        Some(background) => text_on(background),
+        None if base == b'-' => colors.gap,
+        None => p.fg,
+    });
     let galley = painter.layout_job(job);
     painter.galley(
         egui::pos2(
@@ -851,10 +1496,28 @@ fn draw_sequence_row(
         p.fg,
     );
 
+    if let Some(selection) = settings.selection
+        && selection.rows().contains(&index)
+    {
+        let first = (*selection.columns().start()).max(start);
+        let after = (selection.columns().end() + 1).min(end);
+        if first < after {
+            let x =
+                |column: usize| metrics.grid_x(rect) + (column - start) as f32 * metrics.char_width;
+            painter.rect_filled(
+                Rect::from_x_y_ranges(x(first)..=x(after), rect.y_range()),
+                0.0,
+                p.link.gamma_multiply(0.3),
+            );
+        }
+    }
+
+    // La posición cuenta también los residuos de las columnas ocultas.
+    let original_end = view.columns.get(end - 1).map_or(0, |column| column + 1);
     painter.text(
         rect.right_center() + Vec2::new(-6.0, 0.0),
         Align2::RIGHT_CENTER,
-        residue_position(&row.sequence, end).to_string(),
+        residue_position(&original.rows[view.rows[index]].sequence, original_end).to_string(),
         FontId::monospace(9.5),
         p.fg_subtle,
     );
@@ -875,6 +1538,60 @@ fn draw_sequence_row(
             residues
         ));
     });
+}
+
+/// Arrastrar selecciona un bloque; con Mayús se amplía el que hay.
+fn select_cells(
+    ui: &Ui,
+    response: &egui::Response,
+    metrics: &ViewerMetrics,
+    settings: &mut ViewSettings,
+    row: usize,
+    start: usize,
+    end: usize,
+) {
+    let (pointer, pressed, down, shift) = ui.input(|i| {
+        (
+            i.pointer.interact_pos(),
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.modifiers.shift,
+        )
+    });
+    if let Some(selection) = settings.selection.as_mut() {
+        selection.dragging &= down;
+    }
+    let Some(pointer) = pointer else { return };
+    if !response.rect.y_range().contains(pointer.y) {
+        return;
+    }
+    let x = pointer.x - metrics.grid_x(response.rect);
+    let column = (start + (x.max(0.0) / metrics.char_width) as usize).min(end - 1);
+    if pressed && response.is_pointer_button_down_on() && x >= 0.0 {
+        let anchor = match settings.selection {
+            Some(selection) if shift => selection.anchor,
+            _ => (row, column),
+        };
+        settings.selection = Some(Selection {
+            anchor,
+            head: (row, column),
+            dragging: true,
+        });
+    } else if let Some(selection) = settings.selection.as_mut()
+        && selection.dragging
+    {
+        selection.head = (row, column);
+    }
+}
+
+/// Negro o blanco, el que más se lea sobre `background`.
+fn text_on(background: Color32) -> Color32 {
+    let [r, g, b, _] = background.to_array().map(f32::from);
+    if 0.299 * r + 0.587 * g + 0.114 * b < 110.0 {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    }
 }
 
 fn truncate_with_ellipsis(
@@ -987,8 +1704,8 @@ impl ViewerColors {
 fn sequence_job(
     sequence: &[u8],
     font: &FontId,
-    colors: &ViewerColors,
     fallback: Color32,
+    color_of: impl Fn(usize, u8) -> Color32,
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
@@ -997,8 +1714,8 @@ fn sequence_job(
     let mut run = String::new();
     let mut run_color = None;
 
-    for &base in sequence {
-        let color = colors.base(base);
+    for (offset, &base) in sequence.iter().enumerate() {
+        let color = color_of(offset, base);
         if run_color != Some(color) {
             flush_run(&mut job, &mut run, run_color, font);
             run_color = Some(color);
@@ -1018,36 +1735,6 @@ fn sequence_job(
             },
         );
     }
-    job
-}
-
-fn consensus_job(
-    sequence: &[u8],
-    font: &FontId,
-    base_color: Color32,
-    gap_color: Color32,
-) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = f32::INFINITY;
-    job.wrap.max_rows = 1;
-
-    let mut run = String::new();
-    let mut run_color = None;
-
-    for &base in sequence {
-        let color = if base == b'-' || base == b'.' {
-            gap_color
-        } else {
-            base_color
-        };
-        if run_color != Some(color) {
-            flush_run(&mut job, &mut run, run_color, font);
-            run_color = Some(color);
-        }
-        run.push(base as char);
-    }
-
-    flush_run(&mut job, &mut run, run_color, font);
     job
 }
 
@@ -1381,6 +2068,8 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let result = sample();
+        let mut settings = ViewSettings::default();
+        let view = View::new(&result, &settings);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(900.0, 400.0))
             .with_context_setup(crate::ui::fonts::setup)
@@ -1388,12 +2077,116 @@ mod tests {
             .build_ui(move |ui| {
                 let metrics = ViewerMetrics::for_ui(ui);
                 let p = palette(ui);
-                draw_alignment_block(ui, &metrics, &result, 0, 4, &p);
+                draw_alignment_block(ui, &metrics, &result, &view, &mut settings, 0, 4, &p);
             });
         harness.run();
         harness.get_by_label_contains("Consensus, columns 1 to 4, 3 sequences");
         harness.get_by_label_contains("Aligned sequence alpha, 4 columns, 0 gaps");
         harness.get_by_label_contains("Conservation, columns 1 to 4, mean 100%");
         harness.get_by_label_contains("Alignment ruler, columns 1 to 4");
+    }
+
+    fn protein() -> MsaResult {
+        let rows = [("alpha", "LKGW"), ("beta", "LKGF"), ("gamma", "LRAW")].map(|(n, s)| {
+            crate::analysis::msa::MsaRow {
+                name: n.to_owned(),
+                sequence: s.to_owned(),
+            }
+        });
+        crate::analysis::msa::from_aligned(rows.into(), SeqKind::Protein).expect("MSA")
+    }
+
+    #[test]
+    fn the_color_mode_changes_the_residue_colors() {
+        let result = protein();
+        let mut settings = ViewSettings::default();
+        let view = View::new(&result, &settings);
+        // Una proteína arranca en Clustal X.
+        let clustal = view.cell_color(&settings, 0, b'L');
+        assert_eq!(clustal, Some(Color32::from_rgb(128, 179, 230)));
+        settings.coloring = Some(ColorMode::Scheme(Scheme::Zappo));
+        assert_eq!(
+            view.cell_color(&settings, 0, b'L'),
+            Some(Color32::from_rgb(255, 175, 175))
+        );
+        settings.coloring = Some(ColorMode::Kind);
+        assert_eq!(view.cell_color(&settings, 0, b'L'), None);
+    }
+
+    #[test]
+    fn hidden_columns_and_selection_shape_what_is_exported_and_copied() {
+        let result = protein();
+        let settings = ViewSettings {
+            hidden_columns: BTreeSet::from([1]),
+            hidden_rows: BTreeSet::from([0]),
+            ..ViewSettings::default()
+        };
+        let view = View::new(&result, &settings);
+        let exported = export_data(&view.result, MsaExport::Fasta).3;
+        assert_eq!(exported, ">beta\nLGF\n>gamma\nLAW\n");
+        let selection = Selection {
+            anchor: (1, 2),
+            head: (1, 1),
+            dragging: false,
+        };
+        assert_eq!(view.selection_fasta(selection), ">gamma\nAW\n");
+    }
+
+    #[test]
+    fn dragging_over_two_rows_selects_a_block() {
+        use egui_kittest::kittest::Queryable;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1200.0, 700.0))
+            .with_context_setup(crate::ui::fonts::setup)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state| {
+                    show(ui, state);
+                },
+                MsaResultsState::new(protein()),
+            );
+        harness.run();
+        let first = harness
+            .get_by_label_contains("Aligned sequence alpha")
+            .rect();
+        let second = harness
+            .get_by_label_contains("Aligned sequence beta")
+            .rect();
+        let from = first.center();
+        let to = egui::pos2(from.x, second.center().y);
+        harness.drag_at(from);
+        harness.run();
+        harness.hover_at(to);
+        harness.run();
+        harness.drop_at(to);
+        harness.run();
+        let selection = harness.state().settings.selection.expect("selection");
+        assert_eq!(selection.rows(), 0..=1);
+    }
+
+    #[test]
+    fn the_quality_strip_is_hidden_by_default_and_can_be_shown() {
+        use egui_kittest::kittest::Queryable;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1200.0, 700.0))
+            .with_context_setup(crate::ui::fonts::setup)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, state| {
+                    show(ui, state);
+                },
+                MsaResultsState::new(protein()),
+            );
+        harness.run();
+        assert!(
+            harness
+                .query_by_label_contains("Quality, columns")
+                .is_none()
+        );
+        harness.get_by_label("Quality").click();
+        harness.run();
+        harness.get_by_label_contains("Quality, columns 1 to 4");
     }
 }

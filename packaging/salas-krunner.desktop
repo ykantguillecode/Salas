@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Service
+Name=Salas
+Comment=Search DNA, RNA and protein sequences
+Comment[es]=Buscar secuencias de ADN, ARN y proteína
+Icon=salas
+X-KDE-ServiceTypes=Plasma/Runner
+X-KDE-PluginInfo-Name=salas
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=io.github.ykantguillecode.Salas.SearchProvider
+X-Plasma-DBusRunner-Path=/krunner
+X-Plasma-Runner-Min-Letter-Count=3

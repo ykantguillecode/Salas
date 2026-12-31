@@ -26,6 +26,8 @@ pub struct MenuState<'a> {
     pub active: usize,
     pub has_session_path: bool,
     pub sequence_docs: usize,
+    /// La pestaña activa es un alineamiento múltiple.
+    pub msa_tab: bool,
     /// Pestañas de análisis de secuenciación abiertas.
     pub read_tabs: usize,
     /// Otros documentos nucleotídicos abiertos además del activo.
@@ -75,6 +77,7 @@ pub enum Command {
     SaveSession,
     SaveSessionAs,
     SaveAll,
+    SendToSevero,
     Export,
     OpenSettings,
     CloseTab,
@@ -122,6 +125,7 @@ pub enum Command {
     CheckReadingFrames,
     OpenReverseTranslate,
     OpenCodonTools,
+    PredictStructure,
     SetOrigin,
     ReverseComplementDocument,
     CreateFeature,
@@ -134,6 +138,11 @@ pub enum Command {
     OpenContigAssembly,
     OpenAlignmentFile,
     AlignCdna,
+    OpenSequenceSearch,
+    OpenStructureFile,
+    OpenPhylogeny,
+    OpenTreeFile,
+    OpenPlugins,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +163,7 @@ pub const FILE_MENU: &[MenuEntry] = &[
     Cmd(SaveSession),
     Cmd(SaveSessionAs),
     Cmd(SaveAll),
+    Cmd(SendToSevero),
     Separator,
     Cmd(Export),
     Cmd(CreateVersionedCopy),
@@ -222,17 +232,25 @@ pub const ACTIONS_MENU: &[MenuEntry] = &[
     Cmd(CheckReadingFrames),
     Cmd(OpenReverseTranslate),
     Cmd(OpenCodonTools),
+    Cmd(PredictStructure),
     Separator,
     Cmd(OpenCrispr),
     Cmd(AlignCdna),
 ];
 
 pub const TOOLS_MENU: &[MenuEntry] = &[
+    Cmd(OpenSequenceSearch),
+    Separator,
     Cmd(OpenAlignmentDialog),
     Cmd(OpenAlignmentFile),
+    Cmd(OpenStructureFile),
+    Cmd(OpenPhylogeny),
+    Cmd(OpenTreeFile),
     Separator,
     Cmd(OpenSequencingDialog),
     Cmd(OpenContigAssembly),
+    Separator,
+    Cmd(OpenPlugins),
 ];
 
 /// Menús que se rellenan desde el registro, en el orden de la barra de título.
@@ -285,6 +303,7 @@ impl Command {
             SaveSession => tr!("Save session", "Guardar sesión"),
             SaveSessionAs => tr!("Save session as…", "Guardar sesión como…"),
             SaveAll => tr!("Save all", "Guardar todo"),
+            SendToSevero => tr!("Send to Severo", "Enviar a Severo"),
             Export => tr!("Export sequence…", "Exportar secuencia…"),
             OpenSettings => tr!("Settings…", "Ajustes…"),
             CloseTab => tr!("Close tab", "Cerrar pestaña"),
@@ -330,6 +349,7 @@ impl Command {
             CheckReadingFrames => tr!("Check reading frames…", "Comprobar marcos de lectura…"),
             OpenReverseTranslate => tr!("Reverse translate…", "Traducción inversa…"),
             OpenCodonTools => tr!("Codon tools…", "Herramientas de codones…"),
+            PredictStructure => tr!("Predict 3D structure…", "Predecir estructura 3D…"),
             CreateFeature => tr!("Create feature here…", "Crear feature aquí…"),
             SetOrigin => tr!("Set origin here", "Fijar origen aquí"),
             ReverseComplementDocument => tr!(
@@ -348,6 +368,11 @@ impl Command {
             ),
             OpenContigAssembly => tr!("Assemble contigs…", "Ensamblar contigs…"),
             AlignCdna => tr!("Align cDNA to genomic…", "Alinear cDNA a genómico…"),
+            OpenSequenceSearch => tr!("Search UniProt and NCBI…", "Buscar en UniProt y NCBI…"),
+            OpenStructureFile => tr!("Open 3D structure…", "Abrir estructura 3D…"),
+            OpenPhylogeny => tr!("Phylogenetic tree…", "Árbol filogenético…"),
+            OpenTreeFile => tr!("Open tree file (Newick)…", "Abrir árbol (Newick)…"),
+            OpenPlugins => "Plugins…",
         }
     }
 
@@ -412,7 +437,7 @@ impl Command {
 
         match self {
             NewSequence | OpenFile | OpenFolder | OpenSession | OpenSettings | Quit => true,
-            SaveSession | SaveSessionAs | SaveAll => can_save,
+            SaveSession | SaveSessionAs | SaveAll | SendToSevero => can_save,
             Export | ResetZoom => st.has_doc,
             CloseTab => st.active != 0,
             Undo => st.can_undo,
@@ -424,7 +449,7 @@ impl Command {
             | ShowFeatures | ShowEnzymes | ShowPrimers | TogglePcrPanel | ToggleGelPanel
             | ToggleInfoPanel => st.has_doc,
             OpenSelection | OpenMutagenesis | CreateFeature => st.has_selection,
-            OpenReverseTranslate => st.has_doc && !st.nucleotide,
+            OpenReverseTranslate | PredictStructure => st.has_doc && !st.nucleotide,
             OpenCodonTools => st.has_selection && st.nucleotide,
             SetOrigin => st.circular && st.nucleotide && st.has_origin_target,
             Print
@@ -443,7 +468,9 @@ impl Command {
             OpenAlignmentDialog => st.sequence_docs >= 1,
             OpenContigAssembly => st.read_tabs >= 1,
             AlignCdna => st.has_doc && st.nucleotide && st.other_nucleotide_docs >= 1,
-            OpenSequencingDialog | OpenAlignmentFile | AnnealOligos => true,
+            OpenSequencingDialog | OpenAlignmentFile | AnnealOligos | OpenSequenceSearch
+            | OpenStructureFile | OpenTreeFile | OpenPlugins => true,
+            OpenPhylogeny => st.msa_tab || st.sequence_docs >= 3,
         }
     }
 
@@ -797,6 +824,7 @@ mod tests {
             active: 1,
             has_session_path: false,
             sequence_docs: 1,
+            msa_tab: false,
             read_tabs: 0,
             other_nucleotide_docs: 0,
             pcr_panel_open: false,
