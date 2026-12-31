@@ -18,7 +18,7 @@ use crate::ui::settings::{
 };
 use crate::ui::settings::{EnzymeFilter, ORF_PRESETS};
 use crate::ui::theme::{Palette, palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 
 /// Alto de la cabecera, los márgenes y el pie del diálogo.
 const CHROME_H: f32 = 112.0;
@@ -252,7 +252,6 @@ pub(crate) enum Outcome {
 pub(crate) fn show(ctx: &egui::Context, draft: &mut SettingsDraft) -> Outcome {
     // Antes de dibujar: Enter dentro de un campo suelta el foco en este mismo frame.
     // Con un control enfocado o un desplegable abierto, Enter es de ese control.
-    let enter = window_frame::enter_is_free(ctx);
 
     let response = WindowFrame::show_modal(
         ctx,
@@ -264,10 +263,6 @@ pub(crate) fn show(ctx: &egui::Context, draft: &mut SettingsDraft) -> Outcome {
 
     if response.close_requested || response.inner == Outcome::Cancel {
         return Outcome::Cancel;
-    }
-
-    if enter && invalid_ranges(&draft.settings).iter().all(Option::is_none) {
-        return Outcome::Accept;
     }
 
     response.inner

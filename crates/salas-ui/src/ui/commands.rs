@@ -195,8 +195,8 @@ pub const EDIT_MENU: &[MenuEntry] = &[
 pub const VIEW_MENU: &[MenuEntry] = &[
     Cmd(ShowMap),
     Cmd(ShowSequence),
-    Cmd(ShowFeatures),
     Cmd(ShowEnzymes),
+    Cmd(ShowFeatures),
     Cmd(ShowPrimers),
     Cmd(ShowStructure),
     Separator,
@@ -204,6 +204,7 @@ pub const VIEW_MENU: &[MenuEntry] = &[
     Cmd(TogglePcrPanel),
     Cmd(ToggleGelPanel),
     Cmd(ToggleInfoPanel),
+    Cmd(ToggleCommonFeatures),
     Separator,
     Cmd(ResetZoom),
 ];
@@ -211,7 +212,6 @@ pub const VIEW_MENU: &[MenuEntry] = &[
 pub const FEATURES_MENU: &[MenuEntry] = &[
     Cmd(ScanCommonFeatures),
     Cmd(OpenFeatureLibrary),
-    Cmd(ToggleCommonFeatures),
     Separator,
     Cmd(CreateFeature),
 ];
@@ -333,7 +333,7 @@ impl Command {
             TogglePcrPanel => tr!("PCR panel", "Panel de PCR"),
             ToggleGelPanel => tr!("Gel panel", "Panel de gel"),
             ToggleInfoPanel => tr!("Info panel", "Panel de información"),
-            ToggleCommonFeatures => tr!("Common features panel", "Features comunes"),
+            ToggleCommonFeatures => tr!("Common features panel", "Panel de features comunes"),
             ToggleProjectPanel => tr!("Project panel", "Panel de proyecto"),
             ResetZoom => tr!("Reset zoom", "Restablecer zoom"),
             OpenAssembly => tr!("Overlap PCR assembly…", "PCR por solapamiento…"),
@@ -715,6 +715,13 @@ mod tests {
             assert!(!command.enabled(&st), "{command:?}");
         }
         assert!(OpenAlignmentDialog.enabled(&st));
+    }
+
+    #[test]
+    fn common_features_panel_is_listed_with_the_other_panels() {
+        let panel = MenuEntry::Command(ToggleCommonFeatures);
+        assert!(VIEW_MENU.contains(&panel));
+        assert!(!FEATURES_MENU.contains(&panel));
     }
 
     #[test]

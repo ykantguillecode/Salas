@@ -88,8 +88,6 @@ impl PrimerEditor {
 
         let max_height = (overlay::body_max_height(ctx) - FOOTER_HEIGHT).max(120.0);
 
-        let free_enter = window_frame::enter_is_free(ctx);
-
         let response = WindowFrame::show_modal(
             ctx,
             egui::Id::unique("primer_editor"),
@@ -103,7 +101,7 @@ impl PrimerEditor {
                         enter = self.contents(ui, seq, reaction);
                     });
 
-                self.footer(ui, items, enter || free_enter)
+                self.footer(ui, items, enter || window_frame::dialog_enter(ui))
             },
         );
 

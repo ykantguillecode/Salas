@@ -3,8 +3,8 @@
 use crate::ui::layout;
 use crate::ui::overlay;
 use crate::ui::theme::palette;
-use crate::ui::window_frame::{self, WindowFrame};
-use eframe::egui::{self, Align, Layout, RichText, TextEdit};
+use crate::ui::window_frame::WindowFrame;
+use eframe::egui::{self, RichText, TextEdit};
 
 use crate::formats::genbank::{location_string, parse_location};
 use crate::model::{Feature, Strand};
@@ -162,8 +162,6 @@ impl FeatureEditor {
             true,
             &mut open,
             |ui| {
-                let enter =
-                    window_frame::is_front_window(ui) && window_frame::enter_is_free(ui.ctx());
                 egui::ScrollArea::vertical()
                     .id_salt("feature_editor_scroll")
                     .max_height(body_height)
@@ -344,30 +342,15 @@ impl FeatureEditor {
                     }
                 }
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if layout::action_button(
-                        ui,
-                        tr!("Save", "Guardar"),
-                        layout::ActionKind::Primary,
-                        validation.is_ok(),
-                    )
-                    .clicked()
-                        || (enter && validation.is_ok())
-                    {
-                        save = true;
-                    }
-
-                    if layout::action_button(
-                        ui,
-                        tr!("Cancel", "Cancelar"),
-                        layout::ActionKind::Secondary,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        cancel = true;
-                    }
-                });
+                let reason = validation.as_ref().err().map(|error| error.to_string());
+                let (accept, secondary) = layout::action_bar(
+                    ui,
+                    tr!("Save", "Guardar"),
+                    reason.as_deref(),
+                    &[tr!("Cancel", "Cancelar")],
+                );
+                save = accept;
+                cancel = secondary[0];
             },
         );
 

@@ -83,7 +83,7 @@ pub fn show(ctx: &egui::Context, state: &mut CrisprDialogState) -> Option<Vec<Fe
     if !state.open {
         return None;
     }
-    let width = (ctx.content_rect().width() - 40.0).clamp(380.0, 620.0);
+    let width = crate::ui::overlay::dialog_width(ctx, 620.0);
     let mut accepted = None;
     let response: DialogResponse<()> = WindowFrame::show_modal(
         ctx,
@@ -120,7 +120,9 @@ pub fn show(ctx: &egui::Context, state: &mut CrisprDialogState) -> Option<Vec<Fe
                 ui.weak(tr!("No guides match.", "Ninguna guía coincide."));
             }
             egui::ScrollArea::vertical()
-                .max_height(300.0)
+                .max_height(
+                    (crate::ui::overlay::dialog_height(ctx, 560.0) - 220.0).clamp(80.0, 300.0),
+                )
                 .show(ui, |ui| {
                     egui::Grid::new("crispr_guides")
                         .striped(true)
@@ -151,26 +153,23 @@ pub fn show(ctx: &egui::Context, state: &mut CrisprDialogState) -> Option<Vec<Fe
                 });
             ui.separator();
             ui.add_space(spacing::SP_SM);
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(shown > 0, |ui| {
-                    if crate::ui::layout::primary_action(
-                        ui,
-                        &trn!(
-                            shown,
-                            "Annotate {} guide",
-                            "Annotate {} guides",
-                            "Anotar {} guía",
-                            "Anotar {} guías",
-                            shown
-                        ),
-                    ) {
-                        accepted = Some(state.features());
-                    }
-                });
-                if ui.button(tr!("Close", "Cerrar")).clicked() {
-                    state.open = false;
-                }
-            });
+            let label = trn!(
+                shown,
+                "Annotate {} guide",
+                "Annotate {} guides",
+                "Anotar {} guía",
+                "Anotar {} guías",
+                shown
+            );
+            let reason = (shown == 0).then_some(tr!("No guides match.", "Ninguna guía coincide."));
+            let (annotate, secondary) =
+                crate::ui::layout::action_bar(ui, &label, reason, &[tr!("Cancel", "Cancelar")]);
+            if annotate {
+                accepted = Some(state.features());
+            }
+            if secondary[0] {
+                state.open = false;
+            }
         },
     );
     if response.close_requested || accepted.is_some() {

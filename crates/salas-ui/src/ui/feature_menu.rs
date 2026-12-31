@@ -17,13 +17,15 @@ use crate::analysis::orf::qualifier;
 use crate::model::primer::Primer;
 use crate::model::{DocumentData, Feature, SeqKind, Sequence, Strand, format_location};
 use crate::services::blast::{self, BlastJob, BlastKind};
+use crate::ui::commands::Command;
 use crate::ui::common_features::{CommonFeaturesUi, ScanScope};
 use crate::ui::doc_tabs::DocTab;
 use crate::ui::feature_editor::{EditorOutcome, FeatureEdit, FeatureEditor};
 use crate::ui::icons;
-use crate::ui::layout::svg_action;
+use crate::ui::layout::{self, svg_action};
 use crate::ui::overlay;
 use crate::ui::seqview::{DocId, SeqViewState};
+use crate::ui::theme::spacing;
 use crate::ui::window_frame::WindowFrame;
 
 #[derive(Default)]
@@ -416,9 +418,16 @@ fn slip_dialog(ctx: &egui::Context, n: usize, view: &mut SeqViewState) {
             if let Some(message) = &dialog.message {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             }
+            ui.add_space(spacing::SP_MD);
             ui.horizontal(|ui| {
-                apply = ui.button(tr!("Annotate", "Anotar")).clicked();
-                cancel = ui.button(tr!("Cancel", "Cancelar")).clicked();
+                let (accept, secondary) = layout::action_bar(
+                    ui,
+                    tr!("Annotate", "Anotar"),
+                    None,
+                    &[tr!("Cancel", "Cancelar")],
+                );
+                apply = accept;
+                cancel = secondary[0];
             });
         },
     );
@@ -483,6 +492,8 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
     let has_amino_acids = amino_acids(sequence, &feature).is_some();
 
     let is_dna = sequence.kind == SeqKind::Dna;
+    let is_protein = sequence.kind == SeqKind::Protein;
+    let is_selection = feature.kind == "selection";
 
     let can_design = design_target(&data.sequence, &feature).is_some();
 
@@ -501,6 +512,7 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
 
     overlay::popup(ctx, egui::Id::unique("feature_menu"), pos)
         .kind(egui::PopupKind::Menu)
+        .style(egui::containers::menu::menu_style)
         .at_position(pos)
         .layout(Layout::top_down_justified(Align::Min))
         .width(width)
@@ -509,6 +521,7 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
         .show(|ui| {
             ui.set_min_width(260.0);
             ui.set_max_width(width);
+            ui.spacing_mut().button_padding = egui::Vec2::ZERO;
 
             egui::ScrollArea::vertical()
                 .max_height(body_height)
@@ -535,7 +548,7 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
                     let mut item =
                         |ui: &mut egui::Ui, enabled: bool, text: &str, action: Action| {
                             let response =
-                                ui.add_enabled(enabled, egui::Button::new(text).frame(false));
+                                ui.add_enabled(enabled, egui::Button::new(text));
                             if response.clicked() {
                                 chosen = Some(action);
                             }
@@ -546,18 +559,22 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
                     item(
                         ui,
                         true,
-                        tr!("Copy DNA (5'→3')", "Copiar ADN (5'→3')"),
+                        if is_protein {
+                            tr!("Copy sequence", "Copiar secuencia")
+                        } else {
+                            tr!("Copy DNA (5'→3')", "Copiar ADN (5'→3')")
+                        },
                         Action::CopyDna,
                     );
                     item(
                         ui,
-                        true,
+                        !is_protein,
                         tr!("Copy complement (3'→5')", "Copiar complemento (3'→5')"),
                         Action::CopyComplement,
                     );
                     item(
                         ui,
-                        true,
+                        !is_protein,
                         tr!(
                             "Copy reverse complement (5'→3')",
                             "Copiar complemento inverso (5'→3')"
@@ -579,11 +596,11 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
 
                     ui.separator();
 
-                    if feature.kind == "selection" {
+                    if is_selection {
                         item(
                             ui,
                             true,
-                            tr!("Create feature here…", "Crear feature aquí…"),
+                            Command::CreateFeature.label(),
                             Action::CreateHere,
                         );
                     }
@@ -605,20 +622,6 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
                         tr!("Properties…", "Propiedades…"),
                         Action::Properties,
                     );
-                    let palette = crate::ui::theme::palette(ui);
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(tr!("Delete feature", "Eliminar feature"))
-                                    .color(palette.danger),
-                            )
-                            .frame(false),
-                        )
-                        .clicked()
-                    {
-                        delete_clicked = true;
-                    }
-
                     item(
                         ui,
                         is_cds && single_range,
@@ -628,6 +631,19 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
                         ),
                         Action::AnnotateSlippage,
                     );
+                    let palette = crate::ui::theme::palette(ui);
+                    if ui
+                        .add_enabled(
+                            !is_selection,
+                            egui::Button::new(
+                                RichText::new(tr!("Delete feature", "Eliminar feature"))
+                                    .color(palette.danger),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        delete_clicked = true;
+                    }
 
                     ui.separator();
 
@@ -661,7 +677,7 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
                     // BLAST - always available
                     item(
                         ui,
-                        true,
+                        !is_protein,
                         tr!("Sequence BLAST (blastn)", "BLAST de secuencia (blastn)"),
                         Action::BlastDna,
                     );
@@ -683,47 +699,41 @@ fn menu(ctx: &egui::Context, data: &DocumentData, sequence: &Sequence, view: &mu
                     item(
                         ui,
                         is_dna,
-                        tr!(
-                            "Scan the document for common features",
-                            "Escanear el documento en busca de features comunes"
-                        ),
+                        Command::ScanCommonFeatures.label(),
                         Action::ScanCommonDocument,
                     );
                     item(
                         ui,
                         true,
-                        tr!("Feature library…", "Biblioteca de features…"),
+                        Command::OpenFeatureLibrary.label(),
                         Action::OpenFeatureLibrary,
                     );
 
-                    // Primer design - for DNA sequences (both features and selections)
-                    if is_dna {
-                        ui.separator();
-                        item(
-                            ui,
-                            true,
-                            tr!("Add forward primer", "Añadir primer directo"),
-                            Action::AddPrimerForward,
-                        );
-                        item(
-                            ui,
-                            true,
-                            tr!("Add reverse primer", "Añadir primer inverso"),
-                            Action::AddPrimerReverse,
-                        );
-                        item(
-                            ui,
-                            can_design,
-                            tr!("Design pair…", "Diseñar pareja…"),
-                            Action::DesignPrimerPair,
-                        );
-                        item(
-                            ui,
-                            can_mutate,
-                            tr!("Mutagenesis…", "Mutagénesis…"),
-                            Action::Mutagenesis,
-                        );
-                    }
+                    ui.separator();
+                    item(
+                        ui,
+                        is_dna,
+                        tr!("Add forward primer", "Añadir primer directo"),
+                        Action::AddPrimerForward,
+                    );
+                    item(
+                        ui,
+                        is_dna,
+                        tr!("Add reverse primer", "Añadir primer inverso"),
+                        Action::AddPrimerReverse,
+                    );
+                    item(
+                        ui,
+                        can_design,
+                        tr!("Design pair…", "Diseñar pareja…"),
+                        Action::DesignPrimerPair,
+                    );
+                    item(
+                        ui,
+                        can_mutate,
+                        Command::OpenMutagenesis.label(),
+                        Action::Mutagenesis,
+                    );
                 });
         });
 
@@ -1749,6 +1759,54 @@ mod tests {
         sequence.residues = "ACGT".repeat(30);
 
         sequence
+    }
+
+    /// `true` por cada etiqueta si su botón del menú está deshabilitado.
+    fn disabled_in_menu(kind: SeqKind, feature: &Feature, labels: &[&str]) -> Vec<bool> {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut sequence = template();
+        sequence.kind = kind;
+        let data = DocumentData::new(sequence.clone());
+        let mut view = SeqViewState::new(&sequence);
+        view.feature_ui.open_menu(feature, egui::pos2(20.0, 20.0));
+        let mut harness = egui_kittest::Harness::builder()
+            .with_context_setup(crate::ui::fonts::setup)
+            .build_ui_state(
+                |ui, view: &mut SeqViewState| show(ui.ctx(), &data, &data.sequence, view),
+                view,
+            );
+        harness.run();
+        labels
+            .iter()
+            .map(|label| harness.get_by_label(label).accesskit_node().is_disabled())
+            .collect()
+    }
+
+    #[test]
+    fn delete_is_disabled_for_a_selection() {
+        let mut feature = selection_feature_ranges(vec![0..6]);
+        let labels = ["Delete feature"];
+        assert_eq!(disabled_in_menu(SeqKind::Dna, &feature, &labels), [true]);
+        feature.kind = "gene".to_owned();
+        assert_eq!(disabled_in_menu(SeqKind::Dna, &feature, &labels), [false]);
+    }
+
+    #[test]
+    fn protein_menu_disables_nucleotide_actions() {
+        let feature = selection_feature_ranges(vec![0..6]);
+        let labels = [
+            "Copy sequence",
+            "Copy complement (3'→5')",
+            "Copy reverse complement (5'→3')",
+            "Sequence BLAST (blastn)",
+            "Add forward primer",
+            "Add reverse primer",
+        ];
+        assert_eq!(
+            disabled_in_menu(SeqKind::Protein, &feature, &labels),
+            [false, true, true, true, true, true]
+        );
     }
 
     #[test]

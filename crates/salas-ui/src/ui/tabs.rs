@@ -95,10 +95,24 @@ fn strip(ui: &mut egui::Ui, app: &Salas, action: &mut HomeAction) {
                         if resp.clicked() {
                             *action = HomeAction::SelectTab(i);
                         }
-                        if selected && matches!(tab, Tab::Sequence(_)) {
-                            resp.context_menu(|ui| {
-                                crate::ui::home::collection_menu(ui, app, action)
-                            });
+                        if !matches!(tab, Tab::Home) {
+                            // Las colecciones actúan sobre la pestaña activa.
+                            if resp.secondary_clicked() {
+                                *action = HomeAction::SelectTab(i);
+                            }
+                            // El campo de colección nueva necesita que el clic no cierre el menú.
+                            egui::Popup::context_menu(&resp)
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .show(|ui| {
+                                    if ui.button(Command::CloseTab.label()).clicked() {
+                                        *action = HomeAction::CloseTab(i);
+                                        ui.close();
+                                    }
+                                    if i == app.active && matches!(tab, Tab::Sequence(_)) {
+                                        ui.separator();
+                                        crate::ui::home::collection_menu(ui, app, action);
+                                    }
+                                });
                         }
                         if selected {
                             ui.painter().hline(

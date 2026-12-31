@@ -26,70 +26,69 @@ pub fn show(ctx: &egui::Context, state: &mut FusionDialogState) {
     if !state.open {
         return;
     }
-    let width = (ctx.content_rect().width() - 40.0).clamp(360.0, 520.0);
+    let width = crate::ui::overlay::dialog_width(ctx, 520.0);
     let response: DialogResponse<()> = WindowFrame::show_modal(
         ctx,
         egui::Id::NULL.with("fusion_dialog"),
         tr!("Reading frames of fusions", "Marcos de lectura de fusiones"),
         width,
         |ui| {
-            if state.pairs.is_empty() {
-                ui.weak(tr!(
-                    "No consecutive CDS, mat_peptide or sig_peptide features on the same strand.",
-                    "No hay features CDS, mat_peptide o sig_peptide consecutivas en la misma hebra."
-                ));
-            }
-            for pair in &state.pairs {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{} → {}", pair.upstream, pair.downstream));
-                    let (text, color) = if pair.offset == 0 {
-                        (tr!("in frame", "en marco").to_owned(), palette(ui).success)
-                    } else {
-                        (
-                            trn!(
-                                pair.offset,
-                                "out of frame by {} base",
-                                "out of frame by {} bases",
-                                "fuera de marco por {} base",
-                                "fuera de marco por {} bases",
-                                pair.offset
-                            ),
-                            palette(ui).danger,
-                        )
-                    };
-                    ui.label(RichText::new(text).color(color));
+            egui::ScrollArea::vertical()
+                .max_height(crate::ui::overlay::window_body_height(ctx, 560.0))
+                .show(ui, |ui| {
+                if state.pairs.is_empty() {
+                    ui.weak(tr!(
+                        "No consecutive CDS, mat_peptide or sig_peptide features on the same strand.",
+                        "No hay features CDS, mat_peptide o sig_peptide consecutivas en la misma hebra."
+                    ));
+                }
+                for pair in &state.pairs {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("{} → {}", pair.upstream, pair.downstream));
+                        let (text, color) = if pair.offset == 0 {
+                            (tr!("in frame", "en marco").to_owned(), palette(ui).success)
+                        } else {
+                            (
+                                trn!(
+                                    pair.offset,
+                                    "out of frame by {} base",
+                                    "out of frame by {} bases",
+                                    "fuera de marco por {} base",
+                                    "fuera de marco por {} bases",
+                                    pair.offset
+                                ),
+                                palette(ui).danger,
+                            )
+                        };
+                        ui.label(RichText::new(text).color(color));
+                    });
+                    if pair.overlap > 0 {
+                        ui.label(
+                            RichText::new(trn!(
+                                pair.overlap,
+                                "The parts overlap by {} base.",
+                                "The parts overlap by {} bases.",
+                                "Las partes solapan {} base.",
+                                "Las partes solapan {} bases.",
+                                pair.overlap
+                            ))
+                            .color(palette(ui).danger),
+                        );
+                    }
+                    if let Some(codon) = pair.stop_before {
+                        ui.label(
+                            RichText::new(trf!(
+                                "Stop codon at codon {} of {}.",
+                                "Codón de stop en el codón {} de {}.",
+                                codon + 1,
+                                pair.upstream
+                            ))
+                            .color(palette(ui).danger),
+                        );
+                    }
+                    ui.add_space(spacing::SP_SM);
+                }
                 });
-                if pair.overlap > 0 {
-                    ui.label(
-                        RichText::new(trn!(
-                            pair.overlap,
-                            "The parts overlap by {} base.",
-                            "The parts overlap by {} bases.",
-                            "Las partes solapan {} base.",
-                            "Las partes solapan {} bases.",
-                            pair.overlap
-                        ))
-                        .color(palette(ui).danger),
-                    );
-                }
-                if let Some(codon) = pair.stop_before {
-                    ui.label(
-                        RichText::new(trf!(
-                            "Stop codon at codon {} of {}.",
-                            "Codón de stop en el codón {} de {}.",
-                            codon + 1,
-                            pair.upstream
-                        ))
-                        .color(palette(ui).danger),
-                    );
-                }
-                ui.add_space(spacing::SP_SM);
-            }
-            ui.separator();
-            ui.add_space(spacing::SP_SM);
-            if crate::ui::layout::primary_action(ui, tr!("Close", "Cerrar")) {
-                state.open = false;
-            }
         },
     );
     if response.close_requested {

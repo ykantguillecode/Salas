@@ -108,7 +108,7 @@ impl SearchDialogState {
         if !self.open {
             return downloaded;
         }
-        let width = (ctx.content_rect().width() - 40.0).clamp(360.0, 640.0);
+        let width = crate::ui::overlay::dialog_width(ctx, 640.0);
 
         let response: DialogResponse<()> = WindowFrame::show_modal(
             ctx,

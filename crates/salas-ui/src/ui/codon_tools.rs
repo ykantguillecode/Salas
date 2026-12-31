@@ -17,7 +17,7 @@ use crate::analysis::silent::{
 use crate::model::{DocumentData, SeqKind, Sequence};
 use crate::ui::settings::{self, CodonTable, MAX_CODON_TABLES};
 use crate::ui::theme::{palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum CodonToolsKind {
@@ -241,9 +241,8 @@ pub(crate) fn show(
     revision: u64,
 ) -> Option<CodonOutcome> {
     let available = ctx.content_rect().size();
-    let width = (available.x - 40.0).clamp(360.0, 540.0);
+    let width = crate::ui::overlay::dialog_width(ctx, 540.0);
     let content_height = (available.y - 130.0).clamp(100.0, 460.0);
-    let enter = window_frame::enter_is_free(ctx);
     let mut outcome = None;
 
     let title = match state.kind {
@@ -288,7 +287,7 @@ pub(crate) fn show(
                 reason,
                 &[tr!("Cancel", "Cancelar")],
             );
-            if reason.is_none() && (go || enter) {
+            if go {
                 if rt {
                     match state.new_document(code_idx) {
                         Ok(sequence) => outcome = Some(CodonOutcome::NewDocument(sequence)),

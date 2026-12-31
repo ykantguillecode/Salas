@@ -17,7 +17,7 @@ use crate::ui::sequence_viewer::{
     draw_strands,
 };
 use crate::ui::theme::spacing;
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 use eframe::egui;
 
 const PANEL_GAP: f32 = 14.0;
@@ -102,8 +102,6 @@ impl PrimerDesigner {
         let mut add = false;
         let mut cancel = false;
 
-        let enter = window_frame::enter_is_free(ctx);
-
         let response = WindowFrame::show_modal(
             ctx,
             egui::Id::NULL.with("primer_designer"),
@@ -121,7 +119,7 @@ impl PrimerDesigner {
                 ui.add_space(spacing::SP_SM);
                 ui.separator();
                 ui.add_space(spacing::SP_XS);
-                self.footer_ui(ui, enter, &mut add, &mut cancel);
+                self.footer_ui(ui, &mut add, &mut cancel);
             },
         );
 
@@ -443,7 +441,7 @@ impl PrimerDesigner {
             });
     }
 
-    fn footer_ui(&mut self, ui: &mut egui::Ui, enter: bool, add: &mut bool, cancel: &mut bool) {
+    fn footer_ui(&mut self, ui: &mut egui::Ui, add: &mut bool, cancel: &mut bool) {
         ui.horizontal(|ui| {
             if let Some(error) = &self.error {
                 ui.add(
@@ -473,7 +471,7 @@ impl PrimerDesigner {
             reason,
             &[cancel_label()],
         );
-        *add = clicked || (enter && can_add);
+        *add = clicked;
         *cancel = secondary.first().copied().unwrap_or(false);
     }
 

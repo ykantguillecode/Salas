@@ -10,7 +10,7 @@
 
 A desktop application for analysing and cloning DNA, RNA and protein sequences, written in Rust with [egui](https://github.com/emilk/egui). The interface is available in English and Spanish. Its workflow follows SnapGene's (map, sequence, enzymes, features, primers and history), with partial parity described below.
 
-**Version 1.0.0-beta.4.** This is a beta: the features work and are tested, but some models are deliberately reduced. Those shortcuts are declared in the code (`shortcut:` comments) and in the in-app help.
+**Version 1.0.0-beta.5.** This is a beta: the features work and are tested, but some models are deliberately reduced. Those shortcuts are declared in the code (`shortcut:` comments) and in the in-app help.
 
 ## Name
 
@@ -29,13 +29,15 @@ Named after Margarita Salas (1938–2019), the Spanish biochemist who worked on 
 
 **Input formats:** FASTA, GenBank, EMBL, GFF3, UniProt/Swiss-Prot, SnapGene `.dna`, Gene Construction Kit `.gck`, DNA Strider/Serial Cloner `.xdna` and `.xprt`, ABI `.ab1`, FASTQ and alignments.
 
+Menus and dialogs share one behaviour: context menus group actions in the same order, Esc cancels, Enter runs the primary button, and `Ctrl+1` to `Ctrl+6` follow the order of the view tabs.
+
 ## Known limits
 
 - Parity with SnapGene is partial. The comparison is in [`docs/snapgene-parity-review.md`](docs/snapgene-parity-review.md).
 - Folding is limited to 3000 nt. Alternative structures are computed only up to 450 nt for DNA and 400 nt for RNA. Folding 3000 nt takes about a minute and can be cancelled.
 - DNA folding energies are computed at 37 °C in 1 M NaCl, with no salt correction.
 - cDNA-to-genomic alignment is reduced: the genomic sequence is limited to 200 kb in the interface.
-- Nine graphical snapshot tests depend on the machine and fail on the development one. They do not indicate application bugs.
+- Graphical snapshot tests depend on the machine and graphics adapter, so CI skips them. Run them locally.
 
 ## Building
 
@@ -56,7 +58,7 @@ nice cargo test --workspace -j2 -- --test-threads=2
 ### Debian package
 
 ```bash
-packaging/build-deb.sh        # writes dist/salas_1.0.0~beta.3_<arch>.deb
+packaging/build-deb.sh        # writes dist/salas_1.0.0~beta.5_<arch>.deb
 sudo apt install ./dist/salas_*.deb
 ```
 

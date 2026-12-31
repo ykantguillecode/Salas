@@ -262,17 +262,16 @@ pub(crate) fn shortcut_label(ctx: &egui::Context, command: Command) -> String {
         .join(" · ")
 }
 
-fn item(ui: &mut egui::Ui, command: Command, enabled: bool) -> bool {
-    let mut b = egui::Button::new(command.label());
-    if command.shortcut().is_some() {
-        b = b.shortcut_text(shortcut_label(ui.ctx(), command));
+/// Una entrada de comando: etiqueta, atajo y marca si es conmutable.
+pub(crate) fn item(ui: &mut egui::Ui, command: Command, st: &MenuState<'_>) -> bool {
+    let mut button = egui::Button::new(command.label());
+    if let Some(selected) = command.selected(st) {
+        button = button.selected(selected);
     }
-    ui.add_enabled(enabled, b).clicked()
-}
-
-fn check_item(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> bool {
-    ui.add_enabled(enabled, egui::Button::new(label).selected(selected))
-        .clicked()
+    if command.shortcut().is_some() {
+        button = button.shortcut_text(shortcut_label(ui.ctx(), command));
+    }
+    ui.add_enabled(command.enabled(st), button).clicked()
 }
 
 /// Dibuja los menús.
@@ -285,7 +284,10 @@ fn menus(ui: &mut egui::Ui, st: &MenuState<'_>, action: &mut HomeAction) {
 
     ui.menu_button(menu_title(Menu::Window), |ui| {
         for (i, name) in st.tabs.iter().enumerate() {
-            if check_item(ui, name, i == st.active, true) {
+            if ui
+                .add(egui::Button::new(name).selected(i == st.active))
+                .clicked()
+            {
                 *action = HomeAction::SelectTab(i);
             }
         }
@@ -316,15 +318,7 @@ fn menu_entries(
                 ui.separator();
             }
             MenuEntry::Command(command) => {
-                let command = *command;
-                let enabled = command.enabled(st);
-                let clicked = if let Some(selected) = command.selected(st) {
-                    check_item(ui, command.label(), selected, enabled)
-                } else {
-                    item(ui, command, enabled)
-                };
-
-                if clicked {
+                if item(ui, *command, st) {
                     *action = command.action(st);
                 }
             }

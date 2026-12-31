@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText};
 
 use crate::ui::layout::action_bar;
 use crate::ui::theme::{palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 
 #[derive(Default)]
 pub struct ContigDialogState {
@@ -34,8 +34,7 @@ pub fn show(
         return None;
     }
     let mut result = None;
-    let width = (ctx.content_rect().width() - 40.0).clamp(320.0, 420.0);
-    let enter = window_frame::enter_is_free(ctx);
+    let width = crate::ui::overlay::dialog_width(ctx, 420.0);
 
     let response = WindowFrame::show_modal(
         ctx,
@@ -81,9 +80,7 @@ pub fn show(
                 reason,
                 &[tr!("Cancel", "Cancelar")],
             );
-            if (clicked || (enter && chosen.is_some()))
-                && let Some(tab) = chosen
-            {
+            if clicked && let Some(tab) = chosen {
                 result = Some(tab);
                 state.open = false;
             }

@@ -887,7 +887,7 @@ fn home_without_project_shows_logo_title_and_version() {
             .is_some()
     );
     assert!(harness.query_by_label("Salas").is_some());
-    let version = env!("CARGO_PKG_VERSION");
+    let version = "x.y.z";
     let label = trf!("Version {version}", "Versión {version}");
     assert!(harness.query_by_label(&label).is_some());
 }
@@ -3256,4 +3256,62 @@ mod project_tree_tests {
         drop(harness);
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+fn tab_button<'a>(
+    harness: &'a egui_kittest::Harness<'_, Salas>,
+    name: &'a str,
+) -> egui_kittest::Node<'a> {
+    harness
+        .get_all_by_label_contains(name)
+        .find(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
+        .expect("la pestaña está en la barra")
+}
+
+#[test]
+fn collection_field_keeps_the_tab_menu_open() {
+    let mut harness = snapshot_harness(app_with_document(DocTab::Map), egui::Theme::Light);
+    harness.run();
+    tab_button(&harness, "GFP demo").click_secondary();
+    harness.run();
+    harness
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .last()
+        .expect("campo de colección nueva")
+        .click();
+    harness.run();
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+}
+
+#[test]
+fn right_click_on_an_inactive_tab_selects_it_and_opens_its_menu() {
+    let mut app = app_with_document(DocTab::Map);
+    let mut other = crate::model::Sequence::new_empty(crate::model::SeqKind::Dna);
+    other.name = "Other".to_owned();
+    app.tabs
+        .push(Tab::sequence(crate::ui::seqview::Document::new(other)));
+    app.active = 0;
+    let mut harness = snapshot_harness(app, egui::Theme::Light);
+    harness.run();
+    tab_button(&harness, "Other").click_secondary();
+    harness.run();
+    assert_eq!(harness.state().active, 1);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.query_all_by_label_contains("Collections").count() > 0);
+}
+
+#[test]
+fn enter_runs_the_primary_action_of_a_confirmation() {
+    let mut app = app_with_document(DocTab::Map);
+    app.pending_export = Some((
+        0,
+        PathBuf::from("/nonexistent/x/export.gb"),
+        "aviso".to_owned(),
+    ));
+    let mut harness = snapshot_harness(app, egui::Theme::Light);
+    harness.run();
+    assert!(harness.state().pending_export.is_some());
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(harness.state().pending_export.is_none());
 }

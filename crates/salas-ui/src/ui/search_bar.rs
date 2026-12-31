@@ -38,6 +38,13 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, view_rect: Rect) {
         .accessible_name(tr!("Search in document", "Buscar en el documento"))
         .show(|ui| {
             ui.set_min_width(width.min(320.0));
+            ui.set_max_width(width);
+            let invalid = document.search.current.is_none()
+                && not_a_sequence(
+                    &document.search.query,
+                    document.search.mode,
+                    document.derived.display_sequence.kind,
+                );
 
             ui.horizontal(|ui| {
                 let mut modes = vec![
@@ -143,18 +150,7 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, view_rect: Rect) {
 
                     None if document.search.query.trim().is_empty() => String::new(),
 
-                    None if not_a_sequence(
-                        &document.search.query,
-                        document.search.mode,
-                        document.derived.display_sequence.kind,
-                    ) =>
-                    {
-                        tr!(
-                            "Not a valid sequence; use Feature search for names",
-                            "No es una secuencia válida; usa la búsqueda de features para nombres"
-                        )
-                        .to_owned()
-                    }
+                    None if invalid => String::new(),
 
                     None => tr!("No matches", "Sin coincidencias").to_owned(),
                 };
@@ -171,6 +167,14 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document, view_rect: Rect) {
                     close = true;
                 }
             });
+
+            // En su propia línea: junto al campo sacaba el cuadro de la ventana.
+            if invalid {
+                ui.weak(tr!(
+                    "Not a valid sequence; use Feature search for names",
+                    "No es una secuencia válida; usa la búsqueda de features para nombres"
+                ));
+            }
         });
 
     if changed {
@@ -209,6 +213,27 @@ mod tests {
         assert!(not_a_sequence("lacZ", Mode::Sequence, SeqKind::Dna));
         assert!(!not_a_sequence("AC GT", Mode::Sequence, SeqKind::Dna));
         assert!(!not_a_sequence("lacZ", Mode::Feature, SeqKind::Dna));
+    }
+
+    #[test]
+    fn long_message_does_not_widen_the_bar_past_the_view() {
+        let mut doc = Document::new(crate::model::Sequence::new_empty(SeqKind::Dna));
+        doc.search.open = true;
+        doc.search.query = "GFP".to_owned();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(400.0, 300.0))
+            .with_context_setup(crate::ui::fonts::setup)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, doc: &mut Document| {
+                    let rect = ui.max_rect();
+                    show(ui, doc, rect);
+                },
+                doc,
+            );
+        harness.run();
+        let close = harness.get_by_label("Close search").rect();
+        assert!(close.right() <= 400.0, "{close:?}");
     }
 
     #[test]

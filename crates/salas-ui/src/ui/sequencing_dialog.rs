@@ -12,7 +12,7 @@ use crate::ui::icons;
 use crate::ui::layout::{ActionKind, action_bar, action_button, primary_action, svg_action};
 use crate::ui::seqview::DocId;
 use crate::ui::theme::{palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 use eframe::egui::{self, RichText};
 
 /// State for the sequencing import dialog.
@@ -361,8 +361,6 @@ pub fn show(
 
     let mut request = None;
 
-    let enter = window_frame::enter_is_free(ctx);
-
     let response = WindowFrame::show_modal(
         ctx,
         egui::Id::unique("sequencing_dialog"),
@@ -640,7 +638,7 @@ pub fn show(
                 &[tr!("Cancel", "Cancelar")],
             );
 
-            if analyze || (enter && reason.is_none()) {
+            if analyze {
                 request = Some(SequencingRequest {
                     pairs: state.pairs.clone(),
                     options: SequencingOptions {

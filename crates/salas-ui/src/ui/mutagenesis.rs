@@ -15,7 +15,7 @@ use crate::model::edit::History;
 use crate::model::primer::Primer;
 use crate::model::{DocumentData, Feature, SeqKind, Sequence};
 use crate::ui::theme::{palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 
 pub(crate) const MAX_TARGET: usize = 30;
 const FLANK_RANGE: std::ops::RangeInclusive<usize> = 10..=25;
@@ -268,9 +268,8 @@ pub(crate) fn show(
     code_idx: usize,
 ) -> Option<Outcome> {
     let available = ctx.content_rect().size();
-    let width = (available.x - 40.0).clamp(360.0, 540.0);
+    let width = crate::ui::overlay::dialog_width(ctx, 540.0);
     let content_height = (available.y - 130.0).clamp(100.0, 460.0);
-    let enter = window_frame::enter_is_free(ctx);
     let mut outcome = None;
 
     let response = WindowFrame::show_modal(
@@ -301,7 +300,7 @@ pub(crate) fn show(
                 ],
             );
             if let Ok(edit) = edit {
-                if create || enter {
+                if create {
                     outcome = Some(Outcome::Create(edit));
                 } else if secondary[0] {
                     outcome = Some(Outcome::PrimersOnly(edit));

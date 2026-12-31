@@ -13,7 +13,7 @@ use crate::ui::product_parts::{
 };
 use crate::ui::seqview::DocId;
 use crate::ui::theme::{self, palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 use eframe::egui::{self, RichText};
 
 use crate::analysis::assembly_primers::{self, ExternalPrimerSites, InternalPrimer};
@@ -576,8 +576,6 @@ pub(crate) fn show(
     let footer = FooterHeight::load(ctx, modal_id());
     let max_height = footer.max_body(ctx);
     let width = overlay::dialog_width(ctx, 680.0);
-
-    let enter = window_frame::enter_is_free(ctx);
 
     let response = WindowFrame::show_modal(ctx, modal_id(), default_name(), width, |ui| {
         let (result, external_pair) = egui::ScrollArea::both()
@@ -1178,8 +1176,6 @@ pub(crate) fn show(
             })
             .inner;
         let cancel_clicked = secondary_clicked.first().copied().unwrap_or(false);
-
-        let create_clicked = create_clicked || (enter && blocker.is_none());
 
         if create_clicked {
             state.create_error = None;

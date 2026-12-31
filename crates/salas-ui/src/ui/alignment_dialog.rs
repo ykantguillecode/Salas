@@ -6,7 +6,7 @@ use crate::analysis::msa::MsaInput;
 use crate::model::SeqKind;
 use crate::ui::seqview::DocId;
 use crate::ui::theme::{palette, spacing};
-use crate::ui::window_frame::{self, WindowFrame};
+use crate::ui::window_frame::WindowFrame;
 use eframe::egui::{self, FontId, Ui};
 
 /// Estado del diálogo de alineamiento.
@@ -216,10 +216,8 @@ pub fn show(
     let mut result = None;
 
     let available = ctx.content_rect().size();
-    let dialog_width = (available.x - 40.0).clamp(360.0, 540.0);
+    let dialog_width = crate::ui::overlay::dialog_width(ctx, 540.0);
     let content_height = (available.y - 170.0).clamp(100.0, 420.0);
-
-    let enter = window_frame::enter_is_free(ctx);
 
     let response = WindowFrame::show_modal(
         ctx,
@@ -261,9 +259,7 @@ pub fn show(
                 reason,
                 &[tr!("Cancel", "Cancelar")],
             );
-            if (clicked || (enter && can_align))
-                && let Some(res) = collect_alignment_result(state, seq_doc_infos)
-            {
+            if clicked && let Some(res) = collect_alignment_result(state, seq_doc_infos) {
                 result = Some(res);
                 state.close();
             }

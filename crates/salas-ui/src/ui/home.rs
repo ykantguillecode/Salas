@@ -640,7 +640,12 @@ fn header(ui: &mut egui::Ui, app: &Salas) {
             );
             ui.vertical(|ui| {
                 ui.label(title("Salas".to_owned()));
-                let version = env!("CARGO_PKG_VERSION");
+                // Fija en los tests: los snapshots no deben cambiar con cada release.
+                let version = if cfg!(test) {
+                    "x.y.z"
+                } else {
+                    env!("CARGO_PKG_VERSION")
+                };
                 ui.label(
                     RichText::new(trf!("Version {version}", "Versión {version}")).color(muted),
                 );
